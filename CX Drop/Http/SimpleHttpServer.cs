@@ -15,6 +15,7 @@ using Windows.ApplicationModel.Core;
 using CX_Drop.Helpers;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.ApplicationModel;
+using System.Runtime.InteropServices; // ÃÌº”¥À using ÷∏¡Ó
 
 namespace CX_Drop.Http
 {
@@ -36,21 +37,70 @@ namespace CX_Drop.Http
             Password = password;
         }
 
-        public async void Start()
+        public async Task<bool> StartAsync()
         {
-            if (IsRunning) return;
+            if (IsRunning) return true;
+
+            // Dispose previous listener if any
+            try
+            {
+                if (_listener != null)
+                {
+                    try { _listener.ConnectionReceived -= Listener_ConnectionReceived; } catch { }
+                    try { _listener.Dispose(); } catch { }
+                    _listener = null;
+                    await Task.Delay(150); // allow OS to release
+                }
+            }
+            catch { }
+
             _listener = new StreamSocketListener();
             _listener.ConnectionReceived += Listener_ConnectionReceived;
-            await _listener.BindServiceNameAsync(Port.ToString());
-            IsRunning = true;
+
+            try
+            {
+                await _listener.BindServiceNameAsync(Port.ToString());
+                IsRunning = true;
+                return true;
+            }
+            catch (COMException comEx)
+            {
+                // port in use or other socket error
+                try { _listener.ConnectionReceived -= Listener_ConnectionReceived; } catch { }
+                try { _listener.Dispose(); } catch { }
+                _listener = null;
+                IsRunning = false;
+                // optionally log or show UI message
+                return false;
+            }
+            catch
+            {
+                try { _listener.ConnectionReceived -= Listener_ConnectionReceived; } catch { }
+                try { _listener.Dispose(); } catch { }
+                _listener = null;
+                IsRunning = false;
+                return false;
+            }
         }
 
-        public void Stop()
+        public async Task StopAsync()
         {
-            if (!IsRunning) return;
-            _listener.ConnectionReceived -= Listener_ConnectionReceived;
-            _listener.Dispose();
-            _listener = null;
+            if (!IsRunning && _listener == null) return;
+
+            try
+            {
+                if (_listener != null)
+                {
+                    try { _listener.ConnectionReceived -= Listener_ConnectionReceived; } catch { }
+                    try { _listener.Dispose(); } catch { }
+                    _listener = null;
+                }
+            }
+            catch { }
+
+            // allow OS to release socket
+            await Task.Delay(150);
+
             IsRunning = false;
         }
 

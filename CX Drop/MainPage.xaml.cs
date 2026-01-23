@@ -22,6 +22,11 @@ using System.IO;
 using Windows.Storage.Streams;
 using System.Collections.Generic;
 using Windows.ApplicationModel;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Reflection;
+using ZXing;
+using ZXing.Common;
+using ZXing.Mobile;
 
 namespace CX_Drop
 {
@@ -105,7 +110,7 @@ namespace CX_Drop
                     }
                 }
 
-                // non-image or failed to load image - pick icon by extension
+                // non-image or failed to load image - pick icon to extension
                 var ext = Path.GetExtension(fi.FileName ?? "").ToLowerInvariant();
                 var iconFile = await FindBestIconFileForExtensionAsync(ext);
                 BitmapImage bmpIcon = null;
@@ -260,18 +265,32 @@ namespace CX_Drop
             catch { }
             return ip;
         }
-        private void StartStopBtn_Click(object sender, RoutedEventArgs e)
+        private async void StartStopBtn_Click(object sender, RoutedEventArgs e)
         {
-            if (_server == null || !_server.IsRunning)
+            StartStopBtn.IsEnabled = false;
+            try
             {
-                _server = new SimpleHttpServer(_port, _fileList, _password);
-                _server.Start();
+                if (_server == null || !_server.IsRunning)
+                {
+                    _server = new SimpleHttpServer(_port, _fileList, _password);
+                    var ok = await _server.StartAsync();
+                    if (!ok)
+                    {
+                        // 提示端口占用
+                        var dlg = new ContentDialog { Title = "错误", Content = $"无法监听端口 {_port}，可能被占用，请尝试清除后台并重启应用程序后再试。", CloseButtonText = "确定" };
+                        await dlg.ShowAsync();
+                    }
+                }
+                else
+                {
+                    await _server.StopAsync();
+                }
+                UpdateServerStatus();
             }
-            else
+            finally
             {
-                _server.Stop();
+                StartStopBtn.IsEnabled = true;
             }
-            UpdateServerStatus();
         }
         private async void OpenFolderBtn_Click(object sender, RoutedEventArgs e)
         {
@@ -357,5 +376,152 @@ namespace CX_Drop
         }
 
         private bool _file_list_Contains(FileItem file) => _fileList.Contains(file);
+
+        private async void QrButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var url = ServerUrlText.Text?.Trim();
+                if (string.IsNullOrEmpty(url))
+                {
+                    var d = new ContentDialog { Title = "IP地址二维码 提示", Content = "请先运行服务器。", CloseButtonText = "确定" };
+                    await d.ShowAsync();
+                    return;
+                }
+
+                int size = 300;
+
+                // Try several possible assembly names to locate ZXing QRCodeWriter and BarcodeFormat
+                string[] asmNames = new[] { "zxing.portable", "zxing", "ZXing.Net", "ZXing", "ZXing.Net.Mobile", "zxing.core" };
+                Type qrWriterType = null;
+                Type barcodeFormatType = null;
+                foreach (var asm in asmNames)
+                {
+                    try
+                    {
+                        qrWriterType = Type.GetType($"ZXing.QrCode.QRCodeWriter, {asm}", false, false)
+                                     ?? Type.GetType($"ZXing.QrCode.QRCodeWriter,{asm}", false, false)
+                                     ?? Type.GetType("ZXing.QrCode.QRCodeWriter", false, false);
+                        barcodeFormatType = Type.GetType($"ZXing.BarcodeFormat, {asm}", false, false)
+                                            ?? Type.GetType($"ZXing.BarcodeFormat,{asm}", false, false)
+                                            ?? Type.GetType("ZXing.BarcodeFormat", false, false);
+                    }
+                    catch { qrWriterType = null; barcodeFormatType = null; }
+                    if (qrWriterType != null && barcodeFormatType != null) break;
+                }
+
+                if (qrWriterType == null || barcodeFormatType == null)
+                {
+                    // diagnostics: try each candidate and report
+                    var sb = new System.Text.StringBuilder();
+                    sb.AppendLine("尝试定位 ZXing 类型，结果：");
+                    foreach (var asm in asmNames)
+                    {
+                        bool q = false, f = false;
+                        try
+                        {
+                            q = Type.GetType($"ZXing.QrCode.QRCodeWriter, {asm}", false, false) != null || Type.GetType("ZXing.QrCode.QRCodeWriter", false, false) != null;
+                        }
+                        catch { q = false; }
+                        try
+                        {
+                            f = Type.GetType($"ZXing.BarcodeFormat, {asm}", false, false) != null || Type.GetType("ZXing.BarcodeFormat", false, false) != null;
+                        }
+                        catch { f = false; }
+                        sb.AppendLine($"  {asm}: QRCodeWriter={q}, BarcodeFormat={f}");
+                    }
+                    sb.AppendLine();
+                    sb.AppendLine("提示：请确认已安装 ZXing.Net.Mobile 及其依赖的 ZXing.Core/zxing.portable。推荐安装 zxing.portable 或 ZXing.Net 的核心包与 ZXing.Net.Mobile 一起使用。");
+
+                    var dlg = new ContentDialog { Title = "ZXing 类型查找诊断", Content = new ScrollViewer { Content = new TextBlock { Text = sb.ToString(), TextWrapping = TextWrapping.Wrap }, Height = 300, Width = 600 }, CloseButtonText = "确定" };
+                    await dlg.ShowAsync();
+
+                    var d = new ContentDialog { Title = "错误", Content = "未能找到 ZXing 的二维码编码器类型。请查看诊断信息以确认安装的程序集。", CloseButtonText = "确定" };
+                    await d.ShowAsync();
+                    return;
+                }
+
+                var qrWriter = Activator.CreateInstance(qrWriterType);
+                var enumVal = Enum.Parse(barcodeFormatType, "QR_CODE");
+
+                // find encode method (string, BarcodeFormat, int, int)
+                MethodInfo encodeMethod = qrWriterType.GetMethods().FirstOrDefault(m => m.Name.Equals("encode", StringComparison.OrdinalIgnoreCase) && m.GetParameters().Length == 4);
+                if (encodeMethod == null)
+                {
+                    var d = new ContentDialog { Title = "错误", Content = "QR encoder encode 方法未找到。", CloseButtonText = "确定" };
+                    await d.ShowAsync();
+                    return;
+                }
+
+                object matrixObj = null;
+                try
+                {
+                    matrixObj = encodeMethod.Invoke(qrWriter, new object[] { url, enumVal, size, size });
+                }
+                catch (TargetInvocationException tie)
+                {
+                    var inner = tie.InnerException?.ToString() ?? tie.ToString();
+                    var d = new ContentDialog { Title = "错误", Content = "生成二维码时抛出异常：" + inner, CloseButtonText = "确定" };
+                    await d.ShowAsync();
+                    return;
+                }
+
+                if (matrixObj == null)
+                {
+                    var d = new ContentDialog { Title = "错误", Content = "生成二维码失败（BitMatrix 为空）。", CloseButtonText = "确定" };
+                    await d.ShowAsync();
+                    return;
+                }
+
+                var matrixType = matrixObj.GetType();
+                var widthProp = matrixType.GetRuntimeProperty("Width");
+                var heightProp = matrixType.GetRuntimeProperty("Height");
+                int w = (int)(widthProp?.GetValue(matrixObj) ?? size);
+                int h = (int)(heightProp?.GetValue(matrixObj) ?? size);
+
+                MethodInfo getMethod = matrixType.GetMethod("get_Item", new Type[] { typeof(int), typeof(int) })
+                                    ?? matrixType.GetMethods().FirstOrDefault(m => m.ReturnType == typeof(bool) && m.GetParameters().Length == 2);
+                if (getMethod == null)
+                {
+                    var d = new ContentDialog { Title = "错误", Content = "无法读取 BitMatrix 内容（未找到索引器/方法）。", CloseButtonText = "确定" };
+                    await d.ShowAsync();
+                    return;
+                }
+
+                var pixels = new byte[w * h * 4];
+                for (int y = 0; y < h; y++)
+                {
+                    for (int x = 0; x < w; x++)
+                    {
+                        bool bit = false;
+                        try { bit = (bool)getMethod.Invoke(matrixObj, new object[] { x, y }); } catch { bit = false; }
+                        int idx = (y * w + x) * 4;
+                        if (bit)
+                        {
+                            pixels[idx] = 0; pixels[idx + 1] = 0; pixels[idx + 2] = 0; pixels[idx + 3] = 255;
+                        }
+                        else
+                        {
+                            pixels[idx] = 255; pixels[idx + 1] = 255; pixels[idx + 2] = 255; pixels[idx + 3] = 255;
+                        }
+                    }
+                }
+
+                var wb = new WriteableBitmap(w, h);
+                using (var stream = wb.PixelBuffer.AsStream())
+                {
+                    await stream.WriteAsync(pixels, 0, pixels.Length);
+                }
+
+                var image = new Image { Source = wb, Width = size, Height = size };
+                var dialog = new ContentDialog { Title = "IP 地址二维码", Content = image, PrimaryButtonText = "确定" };
+                await dialog.ShowAsync();
+            }
+            catch (Exception ex)
+            {
+                var d = new ContentDialog { Title = "错误", Content = ex.ToString(), CloseButtonText = "确定" };
+                await d.ShowAsync();
+            }
+        }
     }
 }
