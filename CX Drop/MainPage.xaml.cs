@@ -27,6 +27,8 @@ using System.Reflection;
 using ZXing;
 using ZXing.Common;
 using ZXing.Mobile;
+using Windows.Storage.Search;
+using Windows.Foundation;
 
 namespace CX_Drop
 {
@@ -41,6 +43,13 @@ namespace CX_Drop
         // cache available icon files from package
         private static List<StorageFile> _availableIconFiles;
 
+        // monitoring fields
+        private StorageFolder _tempFolder;
+        private StorageFileQueryResult _fileQuery;
+
+        // suppression flag to avoid re-entrant selection-change handling
+        private bool _suppressSelectionChange = false;
+
         public MainPage()
 
         {
@@ -48,9 +57,15 @@ namespace CX_Drop
             FileListView.ItemsSource = _fileList;
             FileListView.SelectionMode = ListViewSelectionMode.Multiple;
             _fileList.CollectionChanged += FileList_CollectionChanged;
+            // ensure the SelectAll checkbox supports indeterminate state
+            try { SelectAllCheckbox.IsThreeState = true; } catch { }
             // start loading icon files in background
             _ = LoadAvailableIconFilesAsync();
             LoadSettings();
+            // load any existing files from temp folder into the in-app list
+            _ = LoadTempFilesAsync();
+            // start monitoring temp folder for real-time changes
+            _ = StartMonitoringTempFolderAsync();
             UpdateServerStatus();
         }
 
@@ -71,6 +86,206 @@ namespace CX_Drop
                 _availableIconFiles = new List<StorageFile>();
             }
         }
+
+        // Load files that already exist in the app's temporary folder when the client starts.
+        private async Task LoadTempFilesAsync()
+        {
+            try
+            {
+                var folder = await FileHelper.GetTempFolderAsync();
+                var files = await folder.GetFilesAsync();
+                if (files == null || files.Count == 0) return;
+                foreach (var sf in files)
+                {
+                    try
+                    {
+                        var props = await sf.GetBasicPropertiesAsync();
+                        var item = new FileItem
+                        {
+                            FileName = sf.Name,
+                            FileSize = (long)props.Size,
+                            UploadTime = sf.DateCreated,
+                            FilePath = sf.Path,
+                            IsImage = sf.FileType.ToLower().Contains(".jpg") || sf.FileType.ToLower().Contains(".png") || sf.FileType.ToLower().Contains(".jpeg") || sf.FileType.ToLower().Contains(".gif") || sf.FileType.ToLower().Contains(".bmp")
+                        };
+                        _fileList.Add(item);
+                    }
+                    catch
+                    {
+                        // ignore individual file errors
+                    }
+                }
+            }
+            catch
+            {
+                // ignore errors when accessing the folder
+            }
+        }
+
+        // Start monitoring the temp folder for changes and keep _fileList synchronized.
+        private async Task StartMonitoringTempFolderAsync()
+        {
+            try
+            {
+                _tempFolder = await FileHelper.GetTempFolderAsync();
+                if (_tempFolder == null) return;
+                // Use a file query result so we can subscribe to ContentsChanged
+                _fileQuery = _tempFolder.CreateFileQuery();
+                _fileQuery.ContentsChanged += FileQuery_ContentsChanged;
+            }
+            catch
+            {
+                // ignore monitoring errors
+            }
+        }
+
+        private void StopMonitoringTempFolder()
+        {
+            try
+            {
+                if (_fileQuery != null)
+                {
+                    _fileQuery.ContentsChanged -= FileQuery_ContentsChanged;
+                    _fileQuery = null;
+                }
+                _tempFolder = null;
+            }
+            catch
+            {
+                // ignore
+            }
+        }
+
+        // Handler invoked when the contents of the temp folder change.
+        private async void FileQuery_ContentsChanged(IStorageQueryResultBase sender, object args)
+        {
+            try
+            {
+                if (sender == null) return;
+
+                // show sync animation
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+                {
+                    try
+                    {
+                        var ring = this.FindName("SyncRing") as ProgressRing;
+                        if (ring != null) { ring.Visibility = Visibility.Visible; ring.IsActive = true; }
+                    }
+                    catch { }
+                });
+
+                // get configured size limit (MB)
+                var local = ApplicationData.Current.LocalSettings;
+                long sizeLimitBytes = 100L * 1024 * 1024; // default 100 MB
+                try
+                {
+                    if (local.Values.ContainsKey("SizeLimitMB") && long.TryParse(local.Values["SizeLimitMB"]?.ToString(), out var mb))
+                    {
+                        sizeLimitBytes = Math.Max(0, mb) * 1024 * 1024;
+                    }
+                }
+                catch { }
+
+                // fetch current files via the query result (works for changes)
+                IReadOnlyList<StorageFile> files = null;
+                try
+                {
+                    files = await _fileQuery.GetFilesAsync();
+                }
+                catch
+                {
+                    // fallback to folder enumeration
+                    try { files = await _tempFolder.GetFilesAsync(); } catch { files = new List<StorageFile>(); }
+                }
+                if (files == null) files = new List<StorageFile>();
+
+                // prepare lookup
+                var currentPaths = new HashSet<string>(files.Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
+
+                // remove items that no longer exist
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+                {
+                    var toRemove = _fileList.Where(fi => !currentPaths.Contains(fi.FilePath)).ToList();
+                    foreach (var r in toRemove) _fileList.Remove(r);
+                });
+
+                // add new files
+                foreach (var sf in files)
+                {
+                    var exists = _fileList.Any(fi => string.Equals(fi.FilePath, sf.Path, StringComparison.OrdinalIgnoreCase));
+                    if (exists) continue;
+                    try
+                    {
+                        var props = await sf.GetBasicPropertiesAsync();
+                        // skip oversized files
+                        if (props.Size > (ulong)sizeLimitBytes && sizeLimitBytes > 0)
+                        {
+                            // notify user about oversized file
+                            _ = ShowToastAsync($"临时文件夹内发现过大文件：{sf.Name}，已忽略。请删除或调整大小上限。");
+                            continue;
+                        }
+                        var item = new FileItem
+                        {
+                            FileName = sf.Name,
+                            FileSize = (long)props.Size,
+                            UploadTime = sf.DateCreated,
+                            FilePath = sf.Path,
+                            IsImage = sf.FileType.ToLower().Contains(".jpg") || sf.FileType.ToLower().Contains(".png") || sf.FileType.ToLower().Contains(".jpeg") || sf.FileType.ToLower().Contains(".gif") || sf.FileType.ToLower().Contains(".bmp")
+                        };
+                        await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Add(item));
+                    }
+                    catch
+                    {
+                        // ignore file-specific errors
+                    }
+                }
+
+                // hide sync animation after small delay to allow UI to update
+                await Task.Delay(600);
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+                {
+                    try
+                    {
+                        var ring = this.FindName("SyncRing") as ProgressRing;
+                        if (ring != null) { ring.IsActive = false; ring.Visibility = Visibility.Collapsed; }
+                    }
+                    catch { }
+                });
+
+                // update select-all checkbox state
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, UpdateSelectAllCheckboxState);
+            }
+            catch
+            {
+                // ignore monitoring handler errors
+            }
+        }
+
+        private async Task ShowToastAsync(string message)
+        {
+            try
+            {
+                // simple XML-escape
+                string EscapeXml(string s) => string.IsNullOrEmpty(s) ? string.Empty : s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;").Replace("'", "&apos;");
+                var toastXmlString = $@"<toast><visual><binding template='ToastGeneric'><text>CX Drop 提示</text><text>{EscapeXml(message)}</text></binding></visual></toast>";
+                 var xml = new Windows.Data.Xml.Dom.XmlDocument();
+                 xml.LoadXml(toastXmlString);
+                 var toast = new Windows.UI.Notifications.ToastNotification(xml);
+                 var notifier = Windows.UI.Notifications.ToastNotificationManager.CreateToastNotifier();
+                 notifier.Show(toast);
+             }
+             catch
+             {
+                 // ignore toast failures
+             }
+         }
+
+        protected override void OnNavigatedFrom(Windows.UI.Xaml.Navigation.NavigationEventArgs e)
+        {
+            base.OnNavigatedFrom(e);
+            StopMonitoringTempFolder();
+        }
+
 
         private async void FileList_CollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
         {
@@ -323,10 +538,32 @@ namespace CX_Drop
             if (files != null && files.Count > 0)
             {
                 var folder = await FileHelper.GetTempFolderAsync();
+
+                // get configured size limit (MB)
+                var local = Windows.Storage.ApplicationData.Current.LocalSettings;
+                long sizeLimitBytes = 100L * 1024 * 1024; // default 100 MB
+                try
+                {
+                    if (local.Values.ContainsKey("SizeLimitMB") && long.TryParse(local.Values["SizeLimitMB"]?.ToString(), out var mb))
+                    {
+                        sizeLimitBytes = Math.Max(0, mb) * 1024 * 1024;
+                    }
+                }
+                catch { }
+
                 foreach (var file in files)
                 {
                     try
                     {
+                        // check file size before copying
+                        var origProps = await file.GetBasicPropertiesAsync();
+                        if (origProps != null && origProps.Size > (ulong)sizeLimitBytes && sizeLimitBytes > 0)
+                        {
+                            // notify user about oversized file and skip
+                            _ = ShowToastAsync($"文件 {file.Name} 超出大小上限（{sizeLimitBytes / (1024 * 1024)} MB），已忽略。");
+                            continue;
+                        }
+
                         var copy = await file.CopyAsync(folder, file.Name, NameCollisionOption.GenerateUniqueName);
                         var props = await copy.GetBasicPropertiesAsync();
                         var item = new FileItem
@@ -389,6 +626,167 @@ namespace CX_Drop
         }
 
         private bool _file_list_Contains(FileItem file) => _fileList.Contains(file);
+
+        // Refresh button clicked - manually rescan temp folder and synchronize list
+        private async void RefreshBtn_Click(object sender, RoutedEventArgs e)
+        {
+            await RefreshFileListAsync();
+        }
+
+        private async Task RefreshFileListAsync()
+        {
+            try
+            {
+                // show sync animation
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+                {
+                    try { SyncRing.Visibility = Visibility.Visible; SyncRing.IsActive = true; } catch { }
+                });
+
+                var folder = await FileHelper.GetTempFolderAsync();
+                if (folder == null)
+                {
+                    await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Clear());
+                    return;
+                }
+
+                // get size limit
+                var local = ApplicationData.Current.LocalSettings;
+                long sizeLimitBytes = 100L * 1024 * 1024;
+                try { if (local.Values.ContainsKey("SizeLimitMB") && long.TryParse(local.Values["SizeLimitMB"]?.ToString(), out var mb)) sizeLimitBytes = Math.Max(0, mb) * 1024 * 1024; } catch { }
+
+                var files = await folder.GetFilesAsync();
+                var currentPaths = new HashSet<string>(files.Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
+
+                // remove missing
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+                {
+                    var toRemove = _fileList.Where(fi => !currentPaths.Contains(fi.FilePath)).ToList();
+                    foreach (var r in toRemove) _fileList.Remove(r);
+                });
+
+                // add new
+                foreach (var sf in files)
+                {
+                    var exists = _fileList.Any(fi => string.Equals(fi.FilePath, sf.Path, StringComparison.OrdinalIgnoreCase));
+                    if (exists) continue;
+                    try
+                    {
+                        var props = await sf.GetBasicPropertiesAsync();
+                        if (props.Size > (ulong)sizeLimitBytes && sizeLimitBytes > 0)
+                        {
+                            _ = ShowToastAsync($"临时文件夹内发现过大文件：{sf.Name}，已忽略。请删除或调整大小上限。");
+                            continue;
+                        }
+                        var item = new FileItem
+                        {
+                            FileName = sf.Name,
+                            FileSize = (long)props.Size,
+                            UploadTime = sf.DateCreated,
+                            FilePath = sf.Path,
+                            IsImage = sf.FileType.ToLower().Contains(".jpg") || sf.FileType.ToLower().Contains(".png") || sf.FileType.ToLower().Contains(".jpeg") || sf.FileType.ToLower().Contains(".gif") || sf.FileType.ToLower().Contains(".bmp")
+                        };
+                        await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Add(item));
+                    }
+                    catch { }
+                }
+
+                // small delay for UI
+                await Task.Delay(300);
+            }
+            catch { }
+            finally
+            {
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => { try { SyncRing.IsActive = false; SyncRing.Visibility = Visibility.Collapsed; } catch { } UpdateSelectAllCheckboxState(); });
+            }
+        }
+
+        private void SelectAllCheckbox_Checked(object sender, RoutedEventArgs e)
+        {
+            if (_suppressSelectionChange) return;
+            _suppressSelectionChange = true;
+            try
+            {
+                // Ensure selection changes happen on UI thread
+                var uiOp = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+                {
+                    try
+                    {
+                        FileListView.SelectedItems.Clear();
+                        // add existing items
+                        foreach (var it in _fileList)
+                        {
+                            try { FileListView.SelectedItems.Add(it); } catch { }
+                        }
+                    }
+                    catch { }
+                });
+                // continue after UI work completes
+                uiOp.AsTask().ContinueWith(t =>
+                {
+                    _suppressSelectionChange = false;
+                    var _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, UpdateSelectAllCheckboxState);
+                });
+            }
+            catch
+            {
+                _suppressSelectionChange = false;
+            }
+        }
+
+        private void SelectAllCheckbox_Unchecked(object sender, RoutedEventArgs e)
+        {
+            if (_suppressSelectionChange) return;
+            _suppressSelectionChange = true;
+            try
+            {
+                var uiOp = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+                {
+                    try { FileListView.SelectedItems.Clear(); } catch { }
+                });
+                uiOp.AsTask().ContinueWith(t =>
+                {
+                    _suppressSelectionChange = false;
+                    var __ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, UpdateSelectAllCheckboxState);
+                });
+            }
+            catch
+            {
+                _suppressSelectionChange = false;
+            }
+        }
+
+        private void FileListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressSelectionChange) return;
+            UpdateSelectAllCheckboxState();
+        }
+
+        private void UpdateSelectAllCheckboxState()
+        {
+            try
+            {
+                if (SelectAllCheckbox == null) return;
+                var total = _fileList.Count;
+                var sel = FileListView?.SelectedItems?.Count ?? 0;
+                if (total == 0)
+                {
+                    // avoid triggering events while changing IsChecked
+                    _suppressSelectionChange = true;
+                    SelectAllCheckbox.IsEnabled = false;
+                    SelectAllCheckbox.IsChecked = false;
+                    _suppressSelectionChange = false;
+                    return;
+                }
+                _suppressSelectionChange = true;
+                SelectAllCheckbox.IsEnabled = true;
+                if (sel == 0) SelectAllCheckbox.IsChecked = false;
+                else if (sel == total) SelectAllCheckbox.IsChecked = true;
+                else SelectAllCheckbox.IsChecked = null; // indeterminate
+                _suppressSelectionChange = false;
+            }
+            catch { }
+        }
 
         private async void QrButton_Click(object sender, RoutedEventArgs e)
         {

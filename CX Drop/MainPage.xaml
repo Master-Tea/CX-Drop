@@ -24,6 +24,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
                 <Button x:Name="QrButton" Click="QrButton_Click" MinWidth="40" MinHeight="28" Margin="0,0,8,0" VerticalAlignment="Center" ToolTipService.ToolTip="显示二维码">
@@ -31,6 +32,9 @@
                 </Button>
 
                 <TextBlock x:Name="ServerUrlText" Grid.Column="1" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+
+                <!-- progress ring to indicate sync/refresh when folder changes -->
+                <ProgressRing x:Name="SyncRing" Grid.Column="2" Width="20" Height="20" VerticalAlignment="Center" HorizontalAlignment="Right" IsActive="False" Visibility="Collapsed"/>
             </Grid>
         </StackPanel>
 
@@ -57,24 +61,47 @@
         </StackPanel>
 
         <!-- File list - flexible height -->
-        <ListView x:Name="FileListView" Grid.Row="2" Margin="0,16,0,0" SelectionMode="Multiple">
-            <ListView.ItemTemplate>
-                <DataTemplate>
-                    <Grid Padding="4">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="48"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Image Width="40" Height="40" Margin="4" Source="{Binding Icon}" Stretch="UniformToFill" Grid.Column="0"/>
-                        <StackPanel Orientation="Vertical" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
-                            <!-- allow filename to take available width and trim if too long -->
-                            <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                            <TextBlock Text="{Binding DisplayMeta}" Foreground="Gray" FontSize="12" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Grid>
-                </DataTemplate>
-            </ListView.ItemTemplate>
-        </ListView>
+        <StackPanel Grid.Row="2" Margin="0,16,0,0">
+            <!-- Controls above the list: Select All checkbox and Refresh button -->
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <CheckBox x:Name="SelectAllCheckbox" Content="全选" VerticalAlignment="Center" IsThreeState="True" Checked="SelectAllCheckbox_Checked" Unchecked="SelectAllCheckbox_Unchecked"/>
+
+                <!-- spacer in middle -->
+                <TextBlock Grid.Column="1" />
+
+                <Button x:Name="RefreshBtn" Grid.Column="2" Click="RefreshBtn_Click" MinWidth="80" MinHeight="28" VerticalAlignment="Center" HorizontalAlignment="Right" ToolTipService.ToolTip="刷新文件列表">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <SymbolIcon Symbol="Refresh"/>
+                        <TextBlock Text="刷新" Margin="8,0,0,0"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <ListView x:Name="FileListView" SelectionChanged="FileListView_SelectionChanged" Margin="0,0,0,0" SelectionMode="Multiple">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Padding="4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="48"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Image Width="40" Height="40" Margin="4" Source="{Binding Icon}" Stretch="UniformToFill" Grid.Column="0"/>
+                            <StackPanel Orientation="Vertical" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                <!-- allow filename to take available width and trim if too long -->
+                                <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding DisplayMeta}" Foreground="Gray" FontSize="12" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+        </StackPanel>
 
         <!-- Middle action buttons (2) -->
         <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,0,0" HorizontalAlignment="Left">
