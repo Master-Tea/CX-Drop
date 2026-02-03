@@ -18,7 +18,7 @@
             <Button Content="返回主页" Margin="12,0,0,0" Click="Back_Click" Width="120"/>
             <Button Content="恢复默认值" Margin="12,0,0,0" Click="RestoreDefaults_Click" Width="120"/>
         </StackPanel>
-        <TextBlock Text="客户端版本：1.3.10" Margin="0,24,0,24" Foreground="Gray"/>
+        <TextBlock Text="客户端版本：1.3.11" Margin="0,24,0,24" Foreground="Gray"/>
         <TextBlock Text="© 2026 CX-Work 保留所有权利。" Foreground="Gray"/>
 		<TextBlock Text="由茶香（Master Tea）开发打包发布" Foreground="Gray"/>
     </StackPanel>
