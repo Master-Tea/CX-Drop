@@ -112,64 +112,82 @@ namespace CX_Drop.Http
                 using (var output = args.Socket.OutputStream)
                 {
                     var reader = new DataReader(input) { InputStreamOptions = InputStreamOptions.Partial };
-                    var sb = new StringBuilder();
+                    // Read request headers (basic) by reading bytes and searching for CRLFCRLF in the byte stream.
+                    var accum = new List<byte>();
                     bool headersEnded = false;
-                    // Read request headers (basic) by reading bytes and decoding as UTF-8
                     while (!headersEnded)
                     {
                         uint loaded = await reader.LoadAsync(1024);
                         if (loaded == 0) break;
                         var chunk = new byte[loaded];
                         reader.ReadBytes(chunk);
-                        sb.Append(Encoding.UTF8.GetString(chunk));
-                        if (sb.ToString().Contains("\r\n\r\n")) headersEnded = true;
-                        if (sb.Length > 64 * 1024) break;
-                    }
-                    var headerStr = sb.ToString();
-                    var headerEndIndex = headerStr.IndexOf("\r\n\r\n");
-                    string headersOnly = headerEndIndex >= 0 ? headerStr.Substring(0, headerEndIndex) : headerStr;
-                    var lines = headersOnly.Split(new[] { "\r\n" }, StringSplitOptions.None);
-                    if (lines.Length == 0) return;
-                    var requestLine = lines[0].Split(' ');
-                    var method = requestLine[0];
-                    var url = requestLine.Length > 1 ? requestLine[1] : "/";
-                    var urlPath = url.Split('?')[0];
-                    var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    for (int i = 1; i < lines.Length; i++)
-                    {
-                        var idx = lines[i].IndexOf(':');
-                        if (idx > 0)
+                        accum.AddRange(chunk);
+                        var sep = Encoding.UTF8.GetBytes("\r\n\r\n");
+                        var hdrEnd = IndexOf(accum.ToArray(), sep, 0);
+                        if (hdrEnd >= 0)
                         {
-                            var name = lines[i].Substring(0, idx).Trim();
-                            var val = lines[i].Substring(idx + 1).Trim();
-                            headers[name] = val;
+                            headersEnded = true;
+                            break;
                         }
+                        if (accum.Count > 64 * 1024) break;
                     }
+                    var headerBytesAll = accum.ToArray();
+                    var headerEndIndex = IndexOf(headerBytesAll, Encoding.UTF8.GetBytes("\r\n\r\n"), 0);
+                    string headersOnly = string.Empty;
+                    if (headerEndIndex >= 0)
+                    {
+                        headersOnly = Encoding.UTF8.GetString(headerBytesAll, 0, headerEndIndex);
+                    }
+                    var lines = headersOnly.Split(new[] { "\r\n" }, StringSplitOptions.None);
+                     if (lines.Length == 0) return;
+                     var requestLine = lines[0].Split(' ');
+                     var method = requestLine[0];
+                     var url = requestLine.Length > 1 ? requestLine[1] : "/";
+                    // strip query string if present
+                    var urlPath = url.Split(new[] { '?', '#' })[0];
+                     var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                     for (int i = 1; i < lines.Length; i++)
+                     {
+                         var idx = lines[i].IndexOf(':');
+                         if (idx > 0)
+                         {
+                             var name = lines[i].Substring(0, idx).Trim();
+                             var val = lines[i].Substring(idx + 1).Trim();
+                             headers[name] = val;
+                         }
+                     }
 
-                    // Determine if there's a body to read
-                    ulong contentLength = 0;
-                    if (headers.ContainsKey("Content-Length")) ulong.TryParse(headers["Content-Length"], out contentLength);
+                     // Determine if there's a body to read
+                     ulong contentLength = 0;
+                     if (headers.ContainsKey("Content-Length")) ulong.TryParse(headers["Content-Length"], out contentLength);
 
                     byte[] bodyBuffer = new byte[0];
                     if (contentLength > 0)
                     {
                         var body = new List<byte>();
-                        var bodyReader = new DataReader(input) { InputStreamOptions = InputStreamOptions.None };
-                        while (contentLength > 0)
+                        // If we already read bytes after headers when accumulating, include them
+                        if (headerEndIndex >= 0 && headerBytesAll.Length > headerEndIndex + 4)
                         {
-                            var toLoad = (uint)Math.Min(8192, (long)contentLength);
-                            var load = await bodyReader.LoadAsync(toLoad);
+                            var prefix = headerBytesAll.Skip(headerEndIndex + 4).ToArray();
+                            body.AddRange(prefix);
+                        }
+                        // remaining bytes to read
+                        long remaining = (long)contentLength - body.Count;
+                        while (remaining > 0)
+                        {
+                            var toLoad = (uint)Math.Min(8192, remaining);
+                            var load = await reader.LoadAsync(toLoad);
                             if (load == 0) break;
                             var chunk = new byte[load];
-                            bodyReader.ReadBytes(chunk);
+                            reader.ReadBytes(chunk);
                             body.AddRange(chunk);
-                            contentLength -= (ulong)load;
+                            remaining -= load;
                         }
                         bodyBuffer = body.ToArray();
                     }
 
-                    // Handle routes
-                    if (method == "GET" && (urlPath == "/" || urlPath == "/index.html"))
+                     // Handle routes
+                     if (method == "GET" && (urlPath == "/" || urlPath == "/index.html"))
                     {
                         var html = GetWebPageHtml();
                         await WriteStringResponseAsync(output, html, "200 OK", "text/html; charset=utf-8");

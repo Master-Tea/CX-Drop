@@ -1,9 +1,6 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
-         xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest"
-         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-         IgnorableNamespaces="uap mp">
-  <Identity Name="f8d7d7cc-316c-4b41-869c-6cc08842ae78" Publisher="CN=MasterTea" Version="1.3.10.0" />
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap mp">
+  <Identity Name="f8d7d7cc-316c-4b41-869c-6cc08842ae78" Publisher="CN=MasterTea" Version="1.4.0.0" />
   <mp:PhoneIdentity PhoneProductId="f8d7d7cc-316c-4b41-869c-6cc08842ae78" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
   <Properties>
     <DisplayName>CX Drop</DisplayName>
@@ -18,16 +15,36 @@
   </Resources>
   <Applications>
     <Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="CX_Drop.App">
-      <uap:VisualElements DisplayName="CX Drop"
-                          Square150x150Logo="Assets/Square150x150Logo.png"
-                          Square44x44Logo="Assets/Square44x44Logo.png"
-                          Description="CX Drop"
-                          BackgroundColor="transparent">
-        <uap:DefaultTile Wide310x150Logo="Assets/Wide310x150Logo.png"
-                         Square71x71Logo="Assets/SmallTile.png"
-                         Square310x310Logo="Assets/LargeTile.png" />
+      <uap:VisualElements DisplayName="CX Drop" Square150x150Logo="Assets/Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" Description="CX Drop" BackgroundColor="transparent">
+        <uap:DefaultTile Wide310x150Logo="Assets/Wide310x150Logo.png" Square71x71Logo="Assets/SmallTile.png" Square310x310Logo="Assets/LargeTile.png">
+        </uap:DefaultTile>
         <uap:SplashScreen Image="Assets/SplashScreen.png" />
       </uap:VisualElements>
+      <!-- Share Target declaration: accept shared files (StorageItems). -->
+      <Extensions>
+        <uap:Extension Category="windows.shareTarget">
+          <uap:ShareTarget>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.txt</uap:FileType>
+              <uap:FileType>.jpg</uap:FileType>
+              <uap:FileType>.jpeg</uap:FileType>
+              <uap:FileType>.png</uap:FileType>
+              <uap:FileType>.gif</uap:FileType>
+              <uap:FileType>.bmp</uap:FileType>
+              <uap:FileType>.pdf</uap:FileType>
+              <uap:FileType>.doc</uap:FileType>
+              <uap:FileType>.docx</uap:FileType>
+              <uap:FileType>.xls</uap:FileType>
+              <uap:FileType>.xlsx</uap:FileType>
+              <uap:FileType>.ppt</uap:FileType>
+              <uap:FileType>.pptx</uap:FileType>
+              <uap:FileType>.zip</uap:FileType>
+              <uap:FileType>.rar</uap:FileType>
+            </uap:SupportedFileTypes>
+            <uap:DataFormat>StorageItems</uap:DataFormat>
+          </uap:ShareTarget>
+        </uap:Extension>
+      </Extensions>
     </Application>
   </Applications>
   <Capabilities>

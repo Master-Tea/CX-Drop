@@ -14,6 +14,9 @@ using Windows.UI.Xaml.Data;
 using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Navigation;
+using Windows.ApplicationModel.DataTransfer.ShareTarget;
+using Windows.Storage;
+using CX_Drop.Helpers;
 
 namespace CX_Drop
 {
@@ -74,10 +77,84 @@ namespace CX_Drop
         }
 
         /// <summary>
+        /// 当其他应用通过“分享”向本应用发送内容时调用。
+        /// 我们将共享的文件复制到应用的临时文件夹，用户可通过主界面的“刷新”看到它们。
+        /// </summary>
+        /// <param name="args">共享激活参数</param>
+        protected override async void OnShareTargetActivated(ShareTargetActivatedEventArgs args)
+        {
+            var shareOp = args.ShareOperation;
+            try
+            {
+                // If shared data contains storage items (files)
+                if (shareOp.Data.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+                {
+                    var items = await shareOp.Data.GetStorageItemsAsync();
+                    if (items != null && items.Count > 0)
+                    {
+                        var folder = await FileHelper.GetTempFolderAsync();
+
+                        // get size limit (MB)
+                        var local = ApplicationData.Current.LocalSettings;
+                        long sizeLimitBytes = 100L * 1024 * 1024;
+                        try { if (local.Values.ContainsKey("SizeLimitMB") && long.TryParse(local.Values["SizeLimitMB"]?.ToString(), out var mb)) sizeLimitBytes = Math.Max(0, mb) * 1024 * 1024; } catch { }
+
+                        foreach (var it in items)
+                        {
+                            if (it is StorageFile sf)
+                            {
+                                try
+                                {
+                                    var props = await sf.GetBasicPropertiesAsync();
+                                    if (props != null && props.Size > (ulong)sizeLimitBytes && sizeLimitBytes > 0)
+                                    {
+                                        // skip oversized
+                                        continue;
+                                    }
+                                    await sf.CopyAsync(folder, sf.Name, NameCollisionOption.GenerateUniqueName);
+                                }
+                                catch
+                                {
+                                    // ignore individual file errors
+                                }
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    // nothing we can handle; just complete
+                }
+
+                // Ensure app window is shown and navigated to MainPage so user can press Refresh
+                await Windows.ApplicationModel.Core.CoreApplication.MainView.CoreWindow.Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+                {
+                    Frame rootFrame = Window.Current.Content as Frame;
+                    if (rootFrame == null)
+                    {
+                        rootFrame = new Frame();
+                        rootFrame.NavigationFailed += OnNavigationFailed;
+                        Window.Current.Content = rootFrame;
+                    }
+
+                    // Navigate to MainPage (or existing) and activate window
+                    try { rootFrame.Navigate(typeof(MainPage)); } catch { }
+                    Window.Current.Activate();
+                });
+
+                try { shareOp.ReportCompleted(); } catch { try { shareOp.DismissUI(); } catch { } }
+            }
+            catch
+            {
+                try { shareOp.ReportCompleted(); } catch { }
+            }
+        }
+
+        /// <summary>
         /// 导航到特定页失败时调用
         /// </summary>
         ///<param name="sender">导航失败的框架</param>
-        ///<param name="e">有关导航失败的详细信息</param>
+        ///<param name="e">有关导航失败的详细信息。</param>
         void OnNavigationFailed(object sender, NavigationFailedEventArgs e)
         {
             throw new Exception("Failed to load Page " + e.SourcePageType.FullName);
