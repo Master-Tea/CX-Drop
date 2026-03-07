@@ -32,6 +32,7 @@ using Windows.Data.Xml.Dom;
 using Windows.UI.StartScreen;
 using Windows.Networking; // added to reference HostNameType
 using System.Text;
+using Windows.UI.Xaml.Input;
 
 namespace CX_Drop
 {
@@ -53,6 +54,21 @@ namespace CX_Drop
         // suppression flag to avoid re-entrant selection-change handling
         private bool _suppressSelectionChange = false;
 
+        // scheduling fields
+        private DispatcherTimer _schedulerTimer;
+        private bool _scheduleOperationInProgress = false;
+        private bool _autoScheduleEnabled = false;
+        private TimeSpan _scheduleStart = TimeSpan.Zero;
+        private TimeSpan _scheduleEnd = TimeSpan.Zero;
+
+        // auto-stop fields
+        private bool _autoStopEnabled = false;
+        private int _autoStopMinutes = 0; // minutes after server start to auto-stop
+        private DateTimeOffset? _serverStartTime = null;
+
+        // keep a reference to the internal ScrollViewer to control scroll behavior
+        private ScrollViewer _fileListScrollViewer = null;
+
         public MainPage()
         {
             this.InitializeComponent();
@@ -68,24 +84,165 @@ namespace CX_Drop
             _ = LoadTempFilesAsync();
             // start monitoring temp folder for real-time changes
             _ = StartMonitoringTempFolderAsync();
+
+            // apply schedule settings from storage and start scheduler
+            _ = ApplyScheduleSettingsFromStorage();
+
             UpdateServerStatus();
         }
 
-        protected override async void OnNavigatedTo(Windows.UI.Xaml.Navigation.NavigationEventArgs e)
+        // Apply schedule settings read from local settings and start scheduler timer
+        public async Task ApplyScheduleSettingsFromStorage()
         {
-            base.OnNavigatedTo(e);
             try
             {
-                var param = e.Parameter as string;
-                if (!string.IsNullOrEmpty(param) && param.IndexOf("launchAndStartServer", StringComparison.OrdinalIgnoreCase) >= 0)
+                var local = ApplicationData.Current.LocalSettings;
+                bool autoSched = false;
+                TimeSpan st = TimeSpan.FromHours(8);
+                TimeSpan et = TimeSpan.FromHours(22);
+                bool autoStop = false;
+                int stopVal = 0;
+                string unit = "分钟";
+
+                try { if (local.Values.ContainsKey("AutoSchedule")) bool.TryParse(local.Values["AutoSchedule"]?.ToString(), out autoSched); } catch { }
+                try { if (local.Values.ContainsKey("AutoScheduleStart")) TimeSpan.TryParse(local.Values["AutoScheduleStart"]?.ToString(), out st); } catch { }
+                try { if (local.Values.ContainsKey("AutoScheduleEnd")) TimeSpan.TryParse(local.Values["AutoScheduleEnd"]?.ToString(), out et); } catch { }
+                try { if (local.Values.ContainsKey("AutoStopEnabled")) bool.TryParse(local.Values["AutoStopEnabled"]?.ToString(), out autoStop); } catch { }
+                try { if (local.Values.ContainsKey("AutoStopValue")) int.TryParse(local.Values["AutoStopValue"]?.ToString(), out stopVal); } catch { }
+                try { if (local.Values.ContainsKey("AutoStopUnit")) unit = local.Values["AutoStopUnit"]?.ToString() ?? unit; } catch { }
+
+                _autoScheduleEnabled = autoSched;
+                _scheduleStart = st;
+                _scheduleEnd = et;
+                _autoStopEnabled = autoStop;
+                _autoStopMinutes = Math.Max(0, stopVal) * (unit == "小时" ? 60 : 1);
+
+                // start or stop scheduler timer
+                StartOrStopSchedulerTimer();
+
+                // evaluate immediately to enforce current settings
+                await EvaluateScheduleAsync();
+            }
+            catch { }
+        }
+
+        private void StartOrStopSchedulerTimer()
+        {
+            try
+            {
+                if (_schedulerTimer != null)
                 {
-                    await StartServerAsync();
+                    _schedulerTimer.Stop();
+                    _schedulerTimer.Tick -= SchedulerTimer_Tick;
+                    _schedulerTimer = null;
+                }
+
+                // only create timer if either auto-schedule or auto-stop is enabled
+                if (_autoScheduleEnabled || _autoStopEnabled)
+                {
+                    _schedulerTimer = new DispatcherTimer();
+                    _schedulerTimer.Interval = TimeSpan.FromSeconds(30);
+                    _schedulerTimer.Tick += SchedulerTimer_Tick;
+                    _schedulerTimer.Start();
                 }
             }
             catch { }
         }
 
-        // Public helper to start server programmatically (used by tile activation)
+        private async void SchedulerTimer_Tick(object sender, object e)
+        {
+            await EvaluateScheduleAsync();
+        }
+
+        private async Task EvaluateScheduleAsync()
+        {
+            if (_scheduleOperationInProgress) return;
+            _scheduleOperationInProgress = true;
+            try
+            {
+                // Auto-stop enforcement
+                if (_autoStopEnabled && _server != null && _server.IsRunning && _serverStartTime.HasValue && _autoStopMinutes > 0)
+                {
+                    var elapsed = DateTimeOffset.Now - _serverStartTime.Value;
+                    if (elapsed.TotalMinutes >= _autoStopMinutes)
+                    {
+                        _ = ShowToastAsync("服务器已达到自动关闭时长，正在停止...");
+                        try { await StopServerAsync(); } catch { }
+                        _scheduleOperationInProgress = false;
+                        return;
+                    }
+                }
+
+                // Auto-schedule enforcement
+                if (_autoScheduleEnabled)
+                {
+                    var now = DateTime.Now.TimeOfDay;
+                    bool inWindow;
+                    if (_scheduleStart <= _scheduleEnd)
+                    {
+                        // normal window
+                        inWindow = now >= _scheduleStart && now < _scheduleEnd;
+                    }
+                    else
+                    {
+                        // window wraps midnight
+                        inWindow = now >= _scheduleStart || now < _scheduleEnd;
+                    }
+
+                    if (inWindow)
+                    {
+                        // If SettingsPage is currently open, do not auto-start the server even in the running window
+                        bool settingsOpen = false;
+                        try
+                        {
+                            if (Window.Current.Content is Frame frame && frame.Content is SettingsPage) settingsOpen = true;
+                        }
+                        catch { settingsOpen = false; }
+
+                        // ensure server running (but skip auto-start when settings page is open)
+                        if (_server == null || !_server.IsRunning)
+                        {
+                            if (!settingsOpen)
+                            {
+                                await StartServerAsync();
+                                // record start time for auto-stop
+                                _serverStartTime = DateTimeOffset.Now;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // ensure server stopped
+                        if (_server != null && _server.IsRunning)
+                        {
+                            await StopServerAsync();
+                        }
+                    }
+                }
+            }
+            catch { }
+            finally { _scheduleOperationInProgress = false; }
+        }
+
+        // Public helper to stop server programmatically
+        public async Task StopServerAsync()
+        {
+            try
+            {
+                if (_server != null && _server.IsRunning)
+                {
+                    await _server.StopAsync();
+                }
+            }
+            catch { }
+            finally
+            {
+                _serverStartTime = null;
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, UpdateServerStatus);
+            }
+        }
+
+        // Modified StartServerAsync to record start time
         public async Task StartServerAsync()
         {
             try
@@ -96,6 +253,10 @@ namespace CX_Drop
                     await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => { StartStopBtn.IsEnabled = false; });
                     _server = new SimpleHttpServer(_port, _fileList, _password);
                     var ok = await _server.StartAsync();
+                    if (ok)
+                    {
+                        _serverStartTime = DateTimeOffset.Now;
+                    }
                     if (!ok)
                     {
                         var dlg = new ContentDialog { Title = "错误", Content = $"无法监听端口 {_port}，可能被占用，请尝试清除后台并重启应用程序后再试。", CloseButtonText = "确定" };
@@ -148,9 +309,10 @@ namespace CX_Drop
                             FileSize = (long)props.Size,
                             UploadTime = sf.DateCreated,
                             FilePath = sf.Path,
-                            IsImage = sf.FileType.ToLower().Contains(".jpg") || sf.FileType.ToLower().Contains(".png") || sf.FileType.ToLower().Contains(".jpeg") || sf.FileType.ToLower().Contains(".gif") || sf.FileType.ToLower().Contains(".bmp")
+                            IsImage = sf.FileType.ToLower().Contains(".jpg") || sf.FileType.ToLower().Contains(".png") || sf.FileType.ToLower().Contains(".jpeg") || sf.FileType.ToLower().Contains(".gif") || sf.FileType.ToLower().Contains(".bmp"),
+                            Sequence = ++_sequenceCounter
                         };
-                        _fileList.Add(item);
+                        await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Add(item));
                     }
                     catch
                     {
@@ -272,7 +434,8 @@ namespace CX_Drop
                             FileSize = (long)props.Size,
                             UploadTime = sf.DateCreated,
                             FilePath = sf.Path,
-                            IsImage = sf.FileType.ToLower().Contains(".jpg") || sf.FileType.ToLower().Contains(".png") || sf.FileType.ToLower().Contains(".jpeg") || sf.FileType.ToLower().Contains(".gif") || sf.FileType.ToLower().Contains(".bmp")
+                            IsImage = sf.FileType.ToLower().Contains(".jpg") || sf.FileType.ToLower().Contains(".png") || sf.FileType.ToLower().Contains(".jpeg") || sf.FileType.ToLower().Contains(".gif") || sf.FileType.ToLower().Contains(".bmp"),
+                            Sequence = ++_sequenceCounter
                         };
                         await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Add(item));
                     }
@@ -512,15 +675,19 @@ namespace CX_Drop
 
         private async void FileList_CollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
         {
-            if (e.NewItems == null) return;
-            foreach (var obj in e.NewItems)
+            if (e.NewItems != null)
             {
-                if (obj is FileItem fi)
+                foreach (var obj in e.NewItems)
                 {
-                    // set icon async
-                    await SetIconForItemAsync(fi);
+                    if (obj is FileItem fi)
+                    {
+                        await SetIconForItemAsync(fi);
+                    }
                 }
             }
+
+            // Update visuals on UI thread
+            await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => UpdatePinnedVisuals());
 
             // update tile to reflect new file count
             await UpdateSecondaryTileAsync();
@@ -796,7 +963,8 @@ namespace CX_Drop
                             FileSize = (long)props.Size,
                             UploadTime = DateTimeOffset.Now,
                             FilePath = copy.Path,
-                            IsImage = copy.FileType.ToLower().Contains(".jpg") || copy.FileType.ToLower().Contains(".png") || copy.FileType.ToLower().Contains(".jpeg") || copy.FileType.ToLower().Contains(".gif") || copy.FileType.ToLower().Contains(".bmp")
+                            IsImage = copy.FileType.ToLower().Contains(".jpg") || copy.FileType.ToLower().Contains(".png") || copy.FileType.ToLower().Contains(".jpeg") || copy.FileType.ToLower().Contains(".gif") || copy.FileType.ToLower().Contains(".bmp"),
+                            Sequence = ++_sequenceCounter
                         };
                         _fileList.Add(item);
                     }
@@ -905,7 +1073,8 @@ namespace CX_Drop
                             FileSize = (long)props.Size,
                             UploadTime = sf.DateCreated,
                             FilePath = sf.Path,
-                            IsImage = sf.FileType.ToLower().Contains(".jpg") || sf.FileType.ToLower().Contains(".png") || sf.FileType.ToLower().Contains(".jpeg") || sf.FileType.ToLower().Contains(".gif") || sf.FileType.ToLower().Contains(".bmp")
+                            IsImage = sf.FileType.ToLower().Contains(".jpg") || sf.FileType.ToLower().Contains(".png") || sf.FileType.ToLower().Contains(".jpeg") || sf.FileType.ToLower().Contains(".gif") || sf.FileType.ToLower().Contains(".bmp"),
+                            Sequence = ++_sequenceCounter
                         };
                         await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Add(item));
                     }
@@ -1169,6 +1338,308 @@ namespace CX_Drop
                 var d = new ContentDialog { Title = "错误", Content = ex.ToString(), CloseButtonText = "确定" };
                 await d.ShowAsync();
             }
+        }
+
+        // Update pinned visuals for all list items (apply accent background for pinned)
+        private void UpdatePinnedVisuals()
+        {
+            try
+            {
+                var accent = Application.Current.Resources.TryGetValue("SystemControlBackgroundAccentBrush", out var ac) ? ac as SolidColorBrush : null;
+                foreach (var it in _fileList)
+                {
+                    try
+                    {
+                        var container = GetContainerForItem(it);
+                        if (container != null)
+                        {
+                            if (it.IsPinned && accent != null)
+                            {
+                                container.Background = accent;
+                                container.Foreground = new SolidColorBrush(Windows.UI.Colors.White);
+                            }
+                            else
+                            {
+                                container.ClearValue(Control.BackgroundProperty);
+                                container.ClearValue(Control.ForegroundProperty);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        // Simplify PinFile_Click to delegate to TogglePinForItem
+        private void PinFile_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var mfi = sender as MenuFlyoutItem;
+                if (mfi == null) return;
+                var container = mfi.CommandParameter as FileItem;
+                if (container == null)
+                {
+                    var parent = mfi?.Parent as MenuFlyout;
+                    if (parent != null)
+                    {
+                        var target = parent.Target as FrameworkElement;
+                        if (target != null) container = target.DataContext as FileItem;
+                    }
+                }
+                if (container == null) return;
+                TogglePinForItem(container);
+            }
+            catch { }
+        }
+
+        // Remove duplicate/older async TogglePinForItem (the other definition was deleted) and keep this consolidated implementation
+        private void TogglePinForItem(FileItem item)
+        {
+            try
+            {
+                if (item == null) return;
+
+                if (!item.IsPinned)
+                {
+                    item.IsPinned = true;
+                    item.PinTime = DateTimeOffset.Now;
+                }
+                else
+                {
+                    item.IsPinned = false;
+                    item.PinTime = null;
+                }
+
+                // Reorder: pinned by PinTime desc, then unpinned by original Sequence asc
+                var pinned = _fileList.Where(f => f.IsPinned).OrderByDescending(f => f.PinTime ?? DateTimeOffset.MinValue).ToList();
+                var unpinned = _fileList.Where(f => !f.IsPinned).OrderBy(f => f.Sequence).ToList();
+
+                var selected = FileListView.SelectedItems.Cast<FileItem>().ToList();
+                _fileList.CollectionChanged -= FileList_CollectionChanged;
+                try
+                {
+                    _fileList.Clear();
+                    foreach (var p in pinned) _fileList.Add(p);
+                    foreach (var u in unpinned) _fileList.Add(u);
+                }
+                finally { _fileList.CollectionChanged += FileList_CollectionChanged; }
+
+                // restore selection
+                try
+                {
+                    FileListView.SelectedItems.Clear();
+                    foreach (var s in selected) FileListView.SelectedItems.Add(s);
+                }
+                catch { }
+
+                // update visuals for pinned state
+                UpdatePinnedVisuals();
+
+                var _ = UpdateSecondaryTileAsync();
+            }
+            catch { }
+        }
+
+        // Ensure RightTapped and Holding handlers exist (wired from XAML)
+        private void FileListView_RightTapped(object sender, RightTappedRoutedEventArgs e)
+        {
+            try
+            {
+                var elem = (e.OriginalSource as FrameworkElement);
+                while (elem != null && !(elem.DataContext is FileItem)) elem = elem.Parent as FrameworkElement;
+                if (elem == null) return;
+                var item = elem.DataContext as FileItem;
+                if (item == null) return;
+                ShowPinFlyoutForElement(elem, item);
+            }
+            catch { }
+        }
+
+        private void FileListView_Holding(object sender, HoldingRoutedEventArgs e)
+        {
+            try
+            {
+                var elem = (e.OriginalSource as FrameworkElement);
+                while (elem != null && !(elem.DataContext is FileItem)) elem = elem.Parent as FrameworkElement;
+                if (elem == null) return;
+                var item = elem.DataContext as FileItem;
+                if (item == null) return;
+                ShowPinFlyoutForElement(elem, item);
+            }
+            catch { }
+        }
+
+        // Add helper to get ListViewItem container for a FileItem
+        private ListViewItem GetContainerForItem(FileItem item)
+        {
+            try
+            {
+                return (ListViewItem)FileListView.ContainerFromItem(item);
+            }
+            catch { return null; }
+        }
+
+        // When adding items, assign increasing sequence
+        private long _sequenceCounter = 0;
+
+        // Show flyout with correct label based on pinned state
+        private void ShowPinFlyoutForElement(FrameworkElement elem, FileItem item)
+        {
+            try
+            {
+                var flyout = new MenuFlyout();
+
+                // Pin/Unpin with glyph icon (Segoe MDL2 Assets U+E718)
+                var miPin = new MenuFlyoutItem { Text = item.IsPinned ? "取消固定" : "固定该文件" };
+                miPin.CommandParameter = item;
+                miPin.Click += (ss, ee) => { TogglePinForItem(item); };
+                miPin.Icon = new FontIcon { Glyph = "\uE718", FontFamily = new Windows.UI.Xaml.Media.FontFamily("Segoe MDL2 Assets") };
+                flyout.Items.Add(miPin);
+
+                // Save single file with save symbol
+                var miSave = new MenuFlyoutItem { Text = "保存该文件" };
+                miSave.CommandParameter = item;
+                miSave.Click += async (ss, ee) => { await SaveSingleFileAsync(item); };
+                miSave.Icon = new SymbolIcon(Symbol.Save);
+                flyout.Items.Add(miSave);
+
+                // Delete single file with delete symbol
+                var miDel = new MenuFlyoutItem { Text = "删除该文件" };
+                miDel.CommandParameter = item;
+                miDel.Click += async (ss, ee) => { await DeleteSingleFileAsync(item); };
+                miDel.Icon = new SymbolIcon(Symbol.Delete);
+                flyout.Items.Add(miDel);
+
+                flyout.ShowAt(elem);
+            }
+            catch { }
+        }
+
+        // Save a single file to user-selected folder
+        private async Task SaveSingleFileAsync(FileItem item)
+        {
+            try
+            {
+                if (item == null) return;
+                var picker = new FolderPicker();
+                picker.FileTypeFilter.Add("*");
+                var folder = await picker.PickSingleFolderAsync();
+                if (folder == null) return;
+                try
+                {
+                    var src = await StorageFile.GetFileFromPathAsync(item.FilePath);
+                    await src.CopyAsync(folder, item.FileName, NameCollisionOption.GenerateUniqueName);
+                    await ShowToastAsync($"已保存：{item.FileName}");
+                }
+                catch
+                {
+                    try { await ShowToastAsync($"保存文件 {item.FileName} 时出错。"); } catch { }
+                }
+            }
+            catch { }
+        }
+
+        // Delete a single file from list and disk (with confirmation)
+        private async Task DeleteSingleFileAsync(FileItem item)
+        {
+            try
+            {
+                if (item == null) return;
+
+                var dlg = new ContentDialog
+                {
+                    Title = "确认删除",
+                    Content = $"确定要删除文件 '{item.FileName}' 吗？此操作将从临时文件夹中删除该文件。",
+                    PrimaryButtonText = "删除",
+                    CloseButtonText = "取消"
+                };
+                var res = await dlg.ShowAsync();
+                if (res != ContentDialogResult.Primary) return;
+
+                // remove from collection if present
+                try
+                {
+                    if (_file_list_Contains(item)) _fileList.Remove(item);
+                }
+                catch { }
+
+                // try to delete underlying storage file
+                try
+                {
+                    var sf = await StorageFile.GetFileFromPathAsync(item.FilePath);
+                    if (sf != null) await sf.DeleteAsync();
+                    await ShowToastAsync($"已删除：{item.FileName}");
+                }
+                catch { try { await ShowToastAsync($"删除文件 {item.FileName} 时出错。"); } catch { } }
+
+                // update UI state
+                try { UpdateSelectAllCheckboxState(); } catch { }
+                try { UpdatePinnedVisuals(); } catch { }
+                try { await UpdateSecondaryTileAsync(); } catch { }
+            }
+            catch { }
+        }
+
+        // attempt to speed up mouse wheel scrolling by handling PointerWheelChanged and using ChangeView
+        private void FileListView_Loaded(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (_fileListScrollViewer != null) return;
+                _fileListScrollViewer = FindDescendantScrollViewer(FileListView);
+                if (_fileListScrollViewer != null)
+                {
+                    // disable built-in inertia to make scroll more 'direct' when using mouse wheel
+                    try { _fileListScrollViewer.IsScrollInertiaEnabled = false; } catch { }
+                }
+            }
+            catch { }
+        }
+
+        private void FileListView_PointerWheelChanged(object sender, Windows.UI.Xaml.Input.PointerRoutedEventArgs e)
+        {
+            try
+            {
+                if (_fileListScrollViewer == null) _fileListScrollViewer = FindDescendantScrollViewer(FileListView);
+                if (_fileListScrollViewer == null) return;
+
+                // get wheel delta (Windows uses MouseWheelDelta)
+                var props = e.GetCurrentPoint(null).Properties;
+                int delta = props.MouseWheelDelta; // positive for up, negative for down
+
+                // adjust multiplier to make scrolling faster
+                double multiplier = 2.5; // increase from default to make it more responsive
+
+                // compute new offset
+                double current = _fileListScrollViewer.VerticalOffset;
+                double newOffset = current - (delta / 120.0) * 48.0 * multiplier; // 48 pixels per notch base
+
+                // clamp
+                if (newOffset < 0) newOffset = 0;
+                if (newOffset > _fileListScrollViewer.ScrollableHeight) newOffset = _fileListScrollViewer.ScrollableHeight;
+
+                // perform immediate change without animation
+                _fileListScrollViewer.ChangeView(null, newOffset, null, disableAnimation: true);
+
+                e.Handled = true;
+            }
+            catch { }
+        }
+
+        private ScrollViewer FindDescendantScrollViewer(DependencyObject root)
+        {
+            if (root == null) return null;
+            int count = Windows.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                var child = Windows.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
+                if (child is ScrollViewer sv) return sv;
+                var res = FindDescendantScrollViewer(child);
+                if (res != null) return res;
+            }
+            return null;
         }
     }
 }

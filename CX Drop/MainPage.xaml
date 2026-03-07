@@ -7,6 +7,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+
     <Grid Margin="24">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/> <!-- header -->
@@ -61,9 +62,15 @@
         </StackPanel>
 
         <!-- File list - flexible height -->
-        <StackPanel Grid.Row="2" Margin="0,16,0,0">
+        <!-- Use Grid instead of StackPanel so the ListView is constrained by the RowDefinition and will show a scrollbar when items exceed available space -->
+        <Grid Grid.Row="2" Margin="0,16,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
             <!-- Controls above the list: Select All checkbox and Refresh button -->
-            <Grid Margin="0,0,0,8">
+            <Grid Grid.Row="0" Margin="0,0,0,8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
@@ -83,56 +90,62 @@
                 </Button>
             </Grid>
 
-            <ListView x:Name="FileListView" SelectionChanged="FileListView_SelectionChanged" Margin="0,0,0,0" SelectionMode="Multiple">
-                <ListView.ItemTemplate>
-                    <DataTemplate>
-                        <Grid Padding="4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="48"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Image Width="40" Height="40" Margin="4" Source="{Binding Icon}" Stretch="UniformToFill" Grid.Column="0"/>
-                            <StackPanel Orientation="Vertical" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
-                                <!-- allow filename to take available width and trim if too long -->
-                                <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                <TextBlock Text="{Binding DisplayMeta}" Foreground="Gray" FontSize="12" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Grid>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
-        </StackPanel>
+            <!-- Make sure the ListView stretches to the available Grid space and enables vertical scrolling when needed -->
+            <ListView x:Name="FileListView" Grid.Row="1" SelectionChanged="FileListView_SelectionChanged" Margin="0,0,0,0" SelectionMode="Multiple" RightTapped="FileListView_RightTapped" Holding="FileListView_Holding"
+                      Loaded="FileListView_Loaded" PointerWheelChanged="FileListView_PointerWheelChanged"
+                       VerticalAlignment="Stretch" VerticalContentAlignment="Stretch"
+                       ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                 <ListView.ItemTemplate>
+                     <DataTemplate>
+                         <Grid Padding="4">
+                             <Grid.ColumnDefinitions>
+                                 <ColumnDefinition Width="48"/>
+                                 <ColumnDefinition Width="*"/>
+                                 <ColumnDefinition Width="Auto"/>
+                             </Grid.ColumnDefinitions>
+                             <Image Width="40" Height="40" Margin="4" Source="{Binding Icon}" Stretch="UniformToFill" Grid.Column="0"/>
+                             <StackPanel Orientation="Vertical" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                 <!-- allow filename to take available width and trim if too long -->
+                                 <TextBlock Text="{Binding DisplayFileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                 <TextBlock Text="{Binding DisplayMeta}" Foreground="Gray" FontSize="12" VerticalAlignment="Center"/>
+                             </StackPanel>
+                             <TextBlock Grid.Column="2" Text="{Binding DisplayPinText}" VerticalAlignment="Center" Margin="8,0,0,0" FontFamily="Segoe MDL2 Assets" FontSize="16"/>
+                         </Grid>
+                     </DataTemplate>
+                 </ListView.ItemTemplate>
+             </ListView>
+        </Grid>
 
         <!-- Middle action buttons (2) -->
-        <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,0,0" HorizontalAlignment="Left">
-            <Button x:Name="SaveSelectedBtn" Click="SaveSelectedBtn_Click" MinWidth="120" MinHeight="40">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                    <SymbolIcon x:Name="SaveSelectedBtnIcon" Symbol="Save"/>
-                    <TextBlock x:Name="SaveSelectedBtnText" Text="保存选中文件" Margin="8,0,0,0"/>
-                </StackPanel>
-            </Button>
-            <Button x:Name="DeleteSelectedBtn" Click="DeleteSelectedBtn_Click" MinWidth="120" MinHeight="40" Margin="8,0,0,0">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                    <SymbolIcon x:Name="DeleteSelectedBtnIcon" Symbol="Delete"/>
-                    <TextBlock x:Name="DeleteSelectedBtnText" Text="删除选中文件" Margin="8,0,0,0"/>
-                </StackPanel>
-            </Button>
-        </StackPanel>
+         <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,0,0" HorizontalAlignment="Left">
+             <Button x:Name="SaveSelectedBtn" Click="SaveSelectedBtn_Click" MinWidth="120" MinHeight="40">
+                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                     <SymbolIcon x:Name="SaveSelectedBtnIcon" Symbol="Save"/>
+                     <TextBlock x:Name="SaveSelectedBtnText" Text="保存选中文件" Margin="8,0,0,0"/>
+                 </StackPanel>
+             </Button>
+             <Button x:Name="DeleteSelectedBtn" Click="DeleteSelectedBtn_Click" MinWidth="120" MinHeight="40" Margin="8,0,0,0">
+                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                     <SymbolIcon x:Name="DeleteSelectedBtnIcon" Symbol="Delete"/>
+                     <TextBlock x:Name="DeleteSelectedBtnText" Text="删除选中文件" Margin="8,0,0,0"/>
+                 </StackPanel>
+             </Button>
+         </StackPanel>
 
-        <!-- Bottom actions (2) -->
-        <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,20,0,0" HorizontalAlignment="Left">
-            <Button x:Name="ClearTempBtn" Click="ClearTempBtn_Click" MinWidth="120" MinHeight="40">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                    <SymbolIcon x:Name="ClearTempBtnIcon" Symbol="Clear"/>
-                    <TextBlock x:Name="ClearTempBtnText" Text="清空临时文件" Margin="8,0,0,0"/>
-                </StackPanel>
-            </Button>
-            <Button x:Name="SettingsBtn" Click="SettingsBtn_Click" MinWidth="120" MinHeight="40" Margin="8,0,0,0">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                    <SymbolIcon x:Name="SettingsBtnIcon" Symbol="Setting"/>
-                    <TextBlock x:Name="SettingsBtnText" Text="应用程序设置" Margin="8,0,0,0"/>
-                </StackPanel>
-            </Button>
-        </StackPanel>
-    </Grid>
-</Page>
+         <!-- Bottom actions (2) -->
+         <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,20,0,0" HorizontalAlignment="Left">
+             <Button x:Name="ClearTempBtn" Click="ClearTempBtn_Click" MinWidth="120" MinHeight="40">
+                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                     <SymbolIcon x:Name="ClearTempBtnIcon" Symbol="Clear"/>
+                     <TextBlock x:Name="ClearTempBtnText" Text="清空临时文件" Margin="8,0,0,0"/>
+                 </StackPanel>
+             </Button>
+             <Button x:Name="SettingsBtn" Click="SettingsBtn_Click" MinWidth="120" MinHeight="40" Margin="8,0,0,0">
+                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                     <SymbolIcon x:Name="SettingsBtnIcon" Symbol="Setting"/>
+                     <TextBlock x:Name="SettingsBtnText" Text="应用程序设置" Margin="8,0,0,0"/>
+                 </StackPanel>
+             </Button>
+         </StackPanel>
+     </Grid>
+ </Page>

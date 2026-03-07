@@ -10,8 +10,16 @@ namespace CX_Drop.Models
     {
         private bool _isSelected;
         private BitmapImage _icon;
+        private bool _isPinned;
+        private string _fileName;
+        private long _sequence;
+        private DateTimeOffset? _pinTime;
 
-        public string FileName { get; set; }
+        public string FileName
+        {
+            get => _fileName;
+            set { _fileName = value; OnPropertyChanged(); OnPropertyChanged(nameof(DisplayFileName)); }
+        }
         public long FileSize { get; set; }
         public DateTimeOffset UploadTime { get; set; }
         public string FilePath { get; set; }
@@ -28,6 +36,34 @@ namespace CX_Drop.Models
             get => _isSelected;
             set { _isSelected = value; OnPropertyChanged(); }
         }
+
+        // New property to indicate if this file is pinned (should appear at top)
+        public bool IsPinned
+        {
+            get => _isPinned;
+            set { _isPinned = value; OnPropertyChanged(); OnPropertyChanged(nameof(DisplayPinText)); }
+        }
+
+        // Sequence used to preserve original insertion order
+        public long Sequence
+        {
+            get => _sequence;
+            set { _sequence = value; OnPropertyChanged(); }
+        }
+
+        // Time when the file was pinned; null when not pinned
+        public DateTimeOffset? PinTime
+        {
+            get => _pinTime;
+            set { _pinTime = value; OnPropertyChanged(); }
+        }
+
+        // Text to show at end when pinned ¡ª use Segoe MDL2 Assets glyph U+E718 (pin) to avoid emoji rendering issues
+        public string DisplayPinText => IsPinned ? "\uE718" : string.Empty;
+
+        // Display name (no prefix). Pin indicator is shown separately at the end.
+        public string DisplayFileName => FileName ?? string.Empty;
+
         public event PropertyChangedEventHandler PropertyChanged;
         protected void OnPropertyChanged([CallerMemberName] string name = null)
         {
