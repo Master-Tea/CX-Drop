@@ -10,6 +10,8 @@ using System.Reflection;
 using System.Threading.Tasks;
 using Windows.Networking;
 using Windows.Networking.Connectivity;
+using Windows.UI.Core;
+using Windows.UI.Xaml.Navigation;
 
 namespace CX_Drop
 {
@@ -34,6 +36,24 @@ namespace CX_Drop
         {
             this.InitializeComponent();
             LoadSettings();
+        }
+
+        protected override void OnNavigatedTo(NavigationEventArgs e)
+        {
+            SystemNavigationManager.GetForCurrentView().BackRequested += OnBackRequested;
+            base.OnNavigatedTo(e);
+        }
+
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
+        {
+            SystemNavigationManager.GetForCurrentView().BackRequested -= OnBackRequested;
+            base.OnNavigatedFrom(e);
+        }
+
+        private void OnBackRequested(object sender, BackRequestedEventArgs e)
+        {
+            e.Handled = true;
+            Back_Click(null, null);
         }
 #pragma warning disable CS1998 // async method lacks await
         private async void LoadSettings()
@@ -68,14 +88,14 @@ namespace CX_Drop
                     var items = new List<ComboBoxItem>();
                     items.Add(new ComboBoxItem { Content = "自动", Tag = "Auto" });
 
+                    bool displayIPv6 = (local.Values["IPMode"] ?? DefaultIPMode).ToString() == "IPv6";
                     var hostnames = await Task.Run(() => NetworkInformation.GetHostNames());
                     var seenTypes = new HashSet<uint>();
-                    bool useIPv6 = (local.Values["IPMode"] ?? DefaultIPMode).ToString() == "IPv6";
-                    var targetType = useIPv6 ? HostNameType.Ipv6 : HostNameType.Ipv4;
 
+                    // Scan both IPv4 and IPv6 hostnames so all adapters appear regardless of current IP mode
                     foreach (var h in hostnames)
                     {
-                        if (h.Type != targetType) continue;
+                        if (h.Type != HostNameType.Ipv4 && h.Type != HostNameType.Ipv6) continue;
                         var na = h.IPInformation?.NetworkAdapter;
                         if (na == null) continue;
                         uint iana = na.IanaInterfaceType;
@@ -89,13 +109,15 @@ namespace CX_Drop
                         else if (iana == 6) { typeName = "以太网"; key = "Ethernet"; }
                         else continue;
 
-                        // Get the IP for this adapter for display
-                        var ip = h.CanonicalName;
-                        if ((useIPv6 && ip == "::1") || (!useIPv6 && ip.StartsWith("127."))) continue;
+                        // Use the first non-loopback IP of the current IP mode for display
+                        var displayIp = hostnames.FirstOrDefault(x =>
+                            x.Type == (displayIPv6 ? HostNameType.Ipv6 : HostNameType.Ipv4) &&
+                            x.IPInformation?.NetworkAdapter?.IanaInterfaceType == iana &&
+                            x.CanonicalName != (displayIPv6 ? "::1" : "127.0.0.1"))?.CanonicalName ?? string.Empty;
 
                         var item = new ComboBoxItem
                         {
-                            Content = $"{typeName} - {ip}",
+                            Content = string.IsNullOrEmpty(displayIp) ? typeName : $"{typeName} - {displayIp}",
                             Tag = key
                         };
                         items.Add(item);
@@ -241,8 +263,19 @@ namespace CX_Drop
             }
         }
 
-        private void RestoreDefaults_Click(object sender, RoutedEventArgs e)
+        private async void RestoreDefaults_Click(object sender, RoutedEventArgs e)
         {
+            var confirmDialog = new ContentDialog
+            {
+                Title = "确认恢复默认值",
+                Content = "确定要恢复所有设置为默认值吗？此操作将覆盖当前设置。",
+                PrimaryButtonText = "确定",
+                CloseButtonText = "取消"
+            };
+            var result = await confirmDialog.ShowAsync();
+            if (result != ContentDialogResult.Primary)
+                return;
+
             // set UI to defaults
             var portBox = this.FindName("PortBox") as TextBox;
             var sizeBox = this.FindName("SizeLimitBox") as TextBox;

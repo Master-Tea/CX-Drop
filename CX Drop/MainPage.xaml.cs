@@ -896,10 +896,13 @@ namespace CX_Drop
                     if (_useIPv6 && ip == "::1") continue;
                     if (!_useIPv6 && ip.StartsWith("127.")) continue;
 
-                    var na = h.IPInformation?.NetworkAdapter;
-                    if (na == null) continue;
-                    uint iana = na.IanaInterfaceType;
-                    if (targetIana.HasValue && iana != targetIana.Value) continue;
+                    // Only require NetworkAdapter when filtering by a specific type
+                    if (targetIana.HasValue)
+                    {
+                        var na = h.IPInformation?.NetworkAdapter;
+                        if (na == null) continue;
+                        if (na.IanaInterfaceType != targetIana.Value) continue;
+                    }
 
                     candidates.Add(ip);
                 }
@@ -907,12 +910,11 @@ namespace CX_Drop
                 candidates = candidates.Distinct().ToList();
                 if (candidates.Count > 0)
                 {
-                    // If Auto mode, pick the best adapter by priority
+                    // Auto mode: prefer Ethernet > WiFi > MobileHotspot by IANA type
                     if (!targetIana.HasValue)
                     {
                         foreach (var pri in priorityOrder)
                         {
-                            // Re-scan hostnames filtered by this priority type
                             foreach (var h in hostnames)
                             {
                                 if (h.Type != targetType) continue;

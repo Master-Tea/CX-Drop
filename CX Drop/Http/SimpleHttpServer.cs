@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
@@ -16,7 +16,7 @@ using Windows.ApplicationModel.Core;
 using CX_Drop.Helpers;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.ApplicationModel;
-using System.Runtime.InteropServices; // ���Ӵ� using ָ��
+using System.Runtime.InteropServices; // 添加此 using 指令
 
 namespace CX_Drop.Http
 {
@@ -548,10 +548,10 @@ namespace CX_Drop.Http
 <html>
 <head>
 <meta charset='utf-8'>
-<title>CX Drop - ���ļ�����</title>
+<title>CX Drop - 简单文件接收</title>
 <meta name='viewport' content='width=device-width,initial-scale=1,user-scalable=no'>
 <style>
-body{font-family:Segoe UI,Arial,sans-serif;max-width:100vw;margin:0;padding:0;background:#f8f8f8;}
+body{font-family:'Microsoft YaHei','Segoe UI',Arial,sans-serif;max-width:100vw;margin:0;padding:0;background:#f8f8f8;}
 .container{max-width:600px;margin:0 auto;padding:16px;}
 h2{font-size:1.5em;margin:16px 0;} 
 form{margin-bottom:12px;}
@@ -567,11 +567,11 @@ a.filename-link{color:#0066cc;text-decoration:underline}
 </head>
 <body>
 <div class='container'>
-<h2>CX Drop - ���ļ�����</h2>
+<h2>CX Drop - 简单文件接收</h2>
 <form id='uploadForm' method='post' enctype='multipart/form-data' action='/upload' onsubmit='return false;'>
 <input type='file' id='fileInput' name='file' multiple style='width:100%;max-width:100%;'/>
 <div class='progress-bar' id='progressBar' style='display:none;'><div class='progress-bar-inner' id='progressBarInner'></div></div>
-<button type='button' style='width:100%;margin-top:8px;' onclick='doUpload()'>�ϴ�</button>
+<button type='button' style='width:100%;margin-top:8px;' onclick='doUpload()'>上传</button>
 </form>
 <hr/>
 <div id='list'></div>
@@ -598,7 +598,7 @@ function doUpload(){
   if(uploading) return;
   var input=document.getElementById('fileInput');
   var files=input.files;
-  if(!files || !files.length) return alert('��ѡ���ļ�');
+  if(!files || !files.length) return alert('请选择文件');
 
   getList(function(items){
     var exists = {};
@@ -612,26 +612,26 @@ function doUpload(){
         form.append('file', files[j]);
         added++;
       }
-      if(duplicate) alert('�����ļ��Ѵ��ڣ��������ظ��ļ�');
-      if(added===0) return alert('û��Ҫ�ϴ����ļ�');
+      if(duplicate) alert('部分文件已存在，已跳过重复文件');
+      if(added===0) return alert('没有要上传的文件');
 
       var xhr = new XMLHttpRequest();
       xhr.open('POST', '/upload', true);
       if(xhr.upload && ('onprogress' in xhr.upload)){
         xhr.upload.onprogress = function(e){ if(e.lengthComputable){ var percent = Math.round(e.loaded*100/e.total); document.getElementById('progressBar').style.display='block'; document.getElementById('progressBarInner').style.width = percent + '%'; } };
       }
-      xhr.onload = function(){ document.getElementById('progressBar').style.display='none'; document.getElementById('progressBarInner').style.width='0'; uploading = false; if(xhr.status>=200 && xhr.status<300){ loadList(); } else { alert('�ϴ�ʧ��'); } };
-      xhr.onerror = function(){ uploading = false; alert('�ϴ�ʧ��'); };
-      uploading = true; try{ xhr.send(form); }catch(e){ uploading=false; alert('�ϴ�ʧ��'); }
+      xhr.onload = function(){ document.getElementById('progressBar').style.display='none'; document.getElementById('progressBarInner').style.width='0'; uploading = false; if(xhr.status>=200 && xhr.status<300){ loadList(); } else { alert('上传失败'); } };
+      xhr.onerror = function(){ uploading = false; alert('上传失败'); };
+      uploading = true; try{ xhr.send(form); }catch(e){ uploading=false; alert('上传失败'); }
 
     } else {
-      if(duplicate) alert('�����ļ��Ѵ��ڣ��������ظ��ļ�');
+      if(duplicate) alert('部分文件已存在，已跳过重复文件');
       var iframe = document.createElement('iframe'); iframe.name = 'upload_iframe_' + (new Date()).getTime(); iframe.style.display = 'none'; document.body.appendChild(iframe);
       var formEl = document.createElement('form'); formEl.method = 'post'; formEl.enctype = 'multipart/form-data'; formEl.action = '/upload'; formEl.target = iframe.name;
       var clone = input.cloneNode(); input.parentNode.insertBefore(clone, input);
       formEl.appendChild(input); document.body.appendChild(formEl);
       iframe.onload = function(){ try{ if(formEl.parentNode) formEl.parentNode.removeChild(formEl); if(iframe.parentNode) iframe.parentNode.removeChild(iframe); loadList(); }catch(e){} uploading = false; };
-      uploading = true; try{ formEl.submit(); }catch(e){ uploading=false; alert('�ϴ�ʧ��'); }
+      uploading = true; try{ formEl.submit(); }catch(e){ uploading=false; alert('上传失败'); }
     }
   });
 }

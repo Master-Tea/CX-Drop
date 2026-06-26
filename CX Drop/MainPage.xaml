@@ -12,7 +12,11 @@
         <CommandBar>
             <AppBarButton x:Name="SaveSelectedBtn" Icon="Save" Label="保存选中文件" Click="SaveSelectedBtn_Click"/>
             <AppBarButton x:Name="DeleteSelectedBtn" Icon="Delete" Label="删除选中文件" Click="DeleteSelectedBtn_Click"/>
-            <AppBarButton x:Name="ClearTempBtn" Icon="Clear" Label="清空临时文件" Click="ClearTempBtn_Click"/>
+            <AppBarButton x:Name="ClearTempBtn" Label="清空临时文件" Click="ClearTempBtn_Click">
+                <AppBarButton.Icon>
+                    <FontIcon Glyph="&#xEA99;" FontFamily="Segoe MDL2 Assets"/>
+                </AppBarButton.Icon>
+            </AppBarButton>
             <AppBarButton x:Name="SettingsBtn" Icon="Setting" Label="应用程序设置" Click="SettingsBtn_Click"/>
         </CommandBar>
     </Page.BottomAppBar>
@@ -36,7 +40,7 @@
                 </Grid.ColumnDefinitions>
 
                 <Button x:Name="QrButton" Click="QrButton_Click" MinWidth="40" MinHeight="28" Margin="0,0,4,0" VerticalAlignment="Center" ToolTipService.ToolTip="显示二维码">
-                    <SymbolIcon Symbol="Link"/>
+                    <Image Source="/Assets/Tab icon/ed14.png" Width="20" Height="20"/>
                 </Button>
 
                 <Button x:Name="CopyIpButton" Grid.Column="0" Click="CopyIpButton_Click" MinWidth="40" MinHeight="28" Margin="44,0,8,0" VerticalAlignment="Center" ToolTipService.ToolTip="复制IP地址">
@@ -60,13 +64,13 @@
             </Button>
             <Button x:Name="OpenFolderBtn" Click="OpenFolderBtn_Click" MinWidth="120" MinHeight="40" Margin="2,0,0,0">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                    <FontIcon x:Name="OpenFolderBtnIcon" Glyph="&#xE8B7;" FontFamily="Segoe MDL2 Assets"/>
+                    <FontIcon x:Name="OpenFolderBtnIcon" Glyph="&#xED43;" FontFamily="Segoe MDL2 Assets"/>
                     <TextBlock x:Name="OpenFolderBtnText" Text="资源管理器" Margin="8,0,0,0"/>
                 </StackPanel>
             </Button>
             <Button x:Name="AddFileBtn" Click="AddFileBtn_Click" MinWidth="110" MinHeight="40" Margin="2,0,0,0">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                    <SymbolIcon x:Name="AddFileBtnIcon" Symbol="Add"/>
+                    <FontIcon x:Name="AddFileBtnIcon" Glyph="&#xE8E5;" FontFamily="Segoe MDL2 Assets"/>
                     <TextBlock x:Name="AddFileBtnText" Text="添加文件" Margin="8,0,0,0"/>
                 </StackPanel>
             </Button>
@@ -88,7 +92,7 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <CheckBox x:Name="SelectAllCheckbox" Content="全选" VerticalAlignment="Center" IsThreeState="True" Checked="SelectAllCheckbox_Checked" Unchecked="SelectAllCheckbox_Unchecked"/>
+                <CheckBox x:Name="SelectAllCheckbox" Content="全选" VerticalAlignment="Center" IsThreeState="True" Margin="12,0,0,0" Checked="SelectAllCheckbox_Checked" Unchecked="SelectAllCheckbox_Unchecked"/>
 
                 <!-- spacer in middle -->
                 <TextBlock Grid.Column="1" />

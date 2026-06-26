@@ -8,21 +8,39 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <Page.BottomAppBar>
+        <CommandBar>
+            <AppBarButton Icon="Back" Label="返回主页" Click="Back_Click"/>
+            <AppBarButton Icon="Save" Label="保存设置" Click="Save_Click"/>
+        </CommandBar>
+    </Page.BottomAppBar>
     <ScrollViewer VerticalScrollMode="Auto" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
         <StackPanel Margin="24">
-            <TextBlock Text="端口设置"/>
-            <TextBox x:Name="PortBox" Width="200"/>
-            <TextBlock Text="临时文件大小限制 (MB)" Margin="0,12,0,0"/>
-            <TextBox x:Name="SizeLimitBox" Width="200"/>
-            <TextBlock Text="IP 协议版本" Margin="0,12,0,0"/>
-            <ComboBox x:Name="IPModeCombo" Width="200">
-                <ComboBoxItem Content="IPv4" />
-                <ComboBoxItem Content="IPv6" />
-            </ComboBox>
-            <TextBlock Text="默认网卡类型" Margin="0,12,0,0"/>
-            <ComboBox x:Name="AdapterTypeCombo" Width="300">
-                <ComboBoxItem Content="自动" Tag="Auto"/>
-            </ComboBox>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="端口设置" VerticalAlignment="Center"/>
+                <TextBox x:Name="PortBox" Grid.Column="1" HorizontalAlignment="Stretch" Margin="12,0,0,0"/>
+                <TextBlock Grid.Row="1" Text="临时文件大小限制 (MB)" VerticalAlignment="Center" Margin="0,12,0,0"/>
+                <TextBox x:Name="SizeLimitBox" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Margin="12,12,0,0"/>
+                <TextBlock Grid.Row="2" Text="IP 协议版本" VerticalAlignment="Center" Margin="0,12,0,0"/>
+                <ComboBox x:Name="IPModeCombo" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" Margin="12,12,0,0">
+                    <ComboBoxItem Content="IPv4" />
+                    <ComboBoxItem Content="IPv6" />
+                </ComboBox>
+                <TextBlock Grid.Row="3" Text="默认网卡类型" VerticalAlignment="Center" Margin="0,12,0,0"/>
+                <ComboBox x:Name="AdapterTypeCombo" Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" Margin="12,12,0,0">
+                    <ComboBoxItem Content="自动" Tag="Auto"/>
+                </ComboBox>
+            </Grid>
             <TextBlock Text="磁贴更新速度" Margin="0,12,0,0"/>
             <StackPanel Orientation="Vertical">
                 <Slider x:Name="TileSpeedSlider" Width="300" Minimum="0" Maximum="2" TickFrequency="1" Value="2"/>
@@ -57,16 +75,14 @@
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" Margin="0,24,0,0">
-                <Button Content="保存" Click="Save_Click" Width="56"/>
-                <Button Content="返回主页" Margin="12,0,0,0" Click="Back_Click" Width="120"/>
-                <Button Content="恢复默认值" Margin="12,0,0,0" Click="RestoreDefaults_Click" Width="120"/>
+                <Button Content="恢复默认值" Click="RestoreDefaults_Click" Width="120"/>
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" Margin="0,24,0,0">
                 <Button Content="固定动态磁贴到桌面" Click="PinTile_Click" Width="220"/>
             </StackPanel>
 
-            <TextBlock Text="客户端版本：1.5.0" Margin="0,24,0,24" Foreground="Gray"/>
+            <TextBlock Text="客户端版本：1.5.1" Margin="0,24,0,24" Foreground="Gray"/>
             <TextBlock Text="© 2026 CX-Work 保留所有权利。" Foreground="Gray"/>
             <TextBlock Text="由茶香（Master Tea）开发打包发布" Foreground="Gray"/>
         </StackPanel>

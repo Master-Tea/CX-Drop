@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -477,7 +477,7 @@ namespace CX_Drop.Http
         // simple web UI
         private string GetWebUiHtml()
         {
-            return "<html><head><meta charset=\"utf-8\"></head><body><h3>CX Drop �ļ�������</h3><p>��ʹ��Ӧ����ҳ����й�����</p></body></html>";
+            return "<html><head><meta charset=\"utf-8\"></head><body><h3>CX Drop-简单文件传输</h3><p>由老茶MasterTea制作</p></body></html>";
         }
     }
 }
