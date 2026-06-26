@@ -30,6 +30,7 @@ using Windows.Foundation;
 using Windows.UI.Notifications;
 using Windows.Data.Xml.Dom;
 using Windows.UI.StartScreen;
+using Windows.Networking.Sockets;
 using Windows.Networking; // added to reference HostNameType
 using System.Text;
 using Windows.UI.Xaml.Input;
@@ -42,7 +43,8 @@ namespace CX_Drop
         private ObservableCollection<FileItem> _fileList = new ObservableCollection<FileItem>();
         private int _port = 8080;
         private string _password = "";
-        private string _currentIp = "127.0.0.1";
+        private bool _useIPv6 = false;
+        private string _adapterType = "Auto";
 
         // cache available icon files from package
         private static List<StorageFile> _availableIconFiles;
@@ -89,6 +91,9 @@ namespace CX_Drop
             _ = ApplyScheduleSettingsFromStorage();
 
             UpdateServerStatus();
+
+            // Refresh IPs when network changes (e.g., switching from wired to WiFi)
+            NetworkInformation.NetworkStatusChanged += NetworkStatusChanged;
         }
 
         // Apply schedule settings read from local settings and start scheduler timer
@@ -251,7 +256,7 @@ namespace CX_Drop
                 {
                     // ensure any UI state updates happen on UI thread
                     await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => { StartStopBtn.IsEnabled = false; });
-                    _server = new SimpleHttpServer(_port, _fileList, _password);
+                    _server = new SimpleHttpServer(_port, _fileList, _password, _useIPv6);
                     var ok = await _server.StartAsync();
                     if (ok)
                     {
@@ -821,6 +826,8 @@ namespace CX_Drop
             var local = ApplicationData.Current.LocalSettings;
             if (local.Values.ContainsKey("Port")) int.TryParse(local.Values["Port"].ToString(), out _port);
             if (local.Values.ContainsKey("Password")) _password = local.Values["Password"].ToString();
+            _useIPv6 = (local.Values["IPMode"]?.ToString() ?? "IPv4") == "IPv6";
+            _adapterType = (local.Values["AdapterType"] ?? "Auto").ToString();
         }
 
         private async void UpdateServerStatus()
@@ -828,8 +835,8 @@ namespace CX_Drop
             if (_server != null && _server.IsRunning)
             {
                 ServerStatusText.Text = "服务器状态：运行中";
-                _currentIp = await GetLocalIpAsync();
-                ServerUrlText.Text = $"http://{_currentIp}:{_port}";
+                var ip = await GetLocalIpAsync();
+                ServerUrlText.Text = _useIPv6 ? $"http://[{FormatIpv6(ip)}]:{_port}" : $"http://{ip}:{_port}";
                 StartStopBtnText.Text = "停止";
                 StartStopBtnIcon.Symbol = Windows.UI.Xaml.Controls.Symbol.Stop;
                 var accent = Application.Current.Resources.TryGetValue("SystemControlBackgroundAccentBrush", out var ac) ? ac as Brush : null;
@@ -853,26 +860,102 @@ namespace CX_Drop
             await UpdateSecondaryTileAsync();
         }
 
+        private static string FormatIpv6(string ip)
+        {
+            // URL-encode the scope ID (e.g. fe80::1%12 -> fe80::1%2512)
+            return ip.Contains("%") ? ip.Replace("%", "%25") : ip;
+        }
+
+        private uint? GetTargetIanaInterfaceType()
+        {
+            switch (_adapterType)
+            {
+                case "Ethernet": return 6;
+                case "WiFi": return 71;
+                case "MobileHotspot": return 243;
+                default: return null; // Auto - no filter
+            }
+        }
+
         private async Task<string> GetLocalIpAsync()
         {
-            string ip = "127.0.0.1";
             try
             {
-                var icp = NetworkInformation.GetInternetConnectionProfile();
-                if (icp != null && icp.NetworkAdapter != null)
+                var targetType = _useIPv6 ? HostNameType.Ipv6 : HostNameType.Ipv4;
+                uint? targetIana = GetTargetIanaInterfaceType();
+                var hostnames = await Task.Run(() => NetworkInformation.GetHostNames());
+
+                // Priority order for Auto mode: Ethernet(6) > WiFi(71) > MobileHotspot(243) > any
+                uint[] priorityOrder = { 6, 71, 243 };
+                var candidates = new List<string>();
+
+                foreach (var h in hostnames)
                 {
-                    var hostnames = await Task.Run(() => NetworkInformation.GetHostNames());
-                    var ipHost = hostnames.FirstOrDefault(h =>
-                        h.IPInformation != null &&
-                        h.IPInformation.NetworkAdapter != null &&
-                        h.IPInformation.NetworkAdapter.NetworkAdapterId == icp.NetworkAdapter.NetworkAdapterId &&
-                        h.Type == HostNameType.Ipv4);
-                    if (ipHost != null)
-                        ip = ipHost.CanonicalName;
+                    if (h.Type != targetType) continue;
+                    var ip = h.CanonicalName;
+                    if (_useIPv6 && ip == "::1") continue;
+                    if (!_useIPv6 && ip.StartsWith("127.")) continue;
+
+                    var na = h.IPInformation?.NetworkAdapter;
+                    if (na == null) continue;
+                    uint iana = na.IanaInterfaceType;
+                    if (targetIana.HasValue && iana != targetIana.Value) continue;
+
+                    candidates.Add(ip);
                 }
+
+                candidates = candidates.Distinct().ToList();
+                if (candidates.Count > 0)
+                {
+                    // If Auto mode, pick the best adapter by priority
+                    if (!targetIana.HasValue)
+                    {
+                        foreach (var pri in priorityOrder)
+                        {
+                            // Re-scan hostnames filtered by this priority type
+                            foreach (var h in hostnames)
+                            {
+                                if (h.Type != targetType) continue;
+                                var ip = h.CanonicalName;
+                                if ((_useIPv6 && ip == "::1") || (!_useIPv6 && ip.StartsWith("127."))) continue;
+                                var na = h.IPInformation?.NetworkAdapter;
+                                if (na == null) continue;
+                                if (na.IanaInterfaceType == pri) return ip;
+                            }
+                        }
+                    }
+                    return candidates[0];
+                }
+
+                // Fallback: DNS resolve local hostname
+                try
+                {
+                    var domainHosts = NetworkInformation.GetHostNames();
+                    var localName = domainHosts.FirstOrDefault(h => h.Type == HostNameType.DomainName) ?? new HostName("localhost");
+                    if (localName != null)
+                    {
+                        var eps = await DatagramSocket.GetEndpointPairsAsync(localName, "0");
+                        foreach (var ep in eps)
+                        {
+                            var host = ep.RemoteHostName;
+                            if (host == null) continue;
+                            if (_useIPv6 && host.Type == HostNameType.Ipv6 && host.CanonicalName != "::1")
+                                return host.CanonicalName;
+                            if (!_useIPv6 && host.Type == HostNameType.Ipv4 && !host.CanonicalName.StartsWith("127."))
+                                return host.CanonicalName;
+                        }
+                    }
+                }
+                catch { }
             }
             catch { }
-            return ip;
+
+            return _useIPv6 ? "::1" : "127.0.0.1";
+        }
+
+        private void NetworkStatusChanged(object sender)
+        {
+            _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, UpdateServerStatus);
         }
 
         private async void StartStopBtn_Click(object sender, RoutedEventArgs e)
@@ -882,7 +965,7 @@ namespace CX_Drop
             {
                 if (_server == null || !_server.IsRunning)
                 {
-                    _server = new SimpleHttpServer(_port, _fileList, _password);
+                    _server = new SimpleHttpServer(_port, _fileList, _password, _useIPv6);
                     var ok = await _server.StartAsync();
                     if (!ok)
                     {
@@ -1191,6 +1274,20 @@ namespace CX_Drop
                 notifier.Show(toast);
             }
             catch { }
+        }
+
+        private async void CopyIpButton_Click(object sender, RoutedEventArgs e)
+        {
+            var url = ServerUrlText.Text?.Trim();
+            if (string.IsNullOrEmpty(url))
+            {
+                var d = new ContentDialog { Title = "复制IP地址", Content = "请先运行服务器。", CloseButtonText = "确定" };
+                await d.ShowAsync();
+                return;
+            }
+            var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            pkg.SetText(url);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
         }
 
         private async void QrButton_Click(object sender, RoutedEventArgs e)

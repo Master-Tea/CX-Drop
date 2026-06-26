@@ -1,0 +1,78 @@
+<Page
+    x:Class="CX_Drop.Pages.ServerPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:CX_Drop.Pages"
+    Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+
+    <Grid Padding="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" /> <!-- Header -->
+            <RowDefinition Height="Auto" /> <!-- Path bar -->
+            <RowDefinition Height="*" />    <!-- File list -->
+            <RowDefinition Height="Auto" /> <!-- Command bar -->
+        </Grid.RowDefinitions>
+
+        <!-- Top title and server status -->
+        <StackPanel Grid.Row="0">
+            <TextBlock x:Name="TitleText" Text="文件 资源管理器" FontSize="20" FontWeight="Bold"/>
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                <Ellipse x:Name="StatusEllipse" Width="12" Height="12" Fill="Gray" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" Text="已停止"/>
+                <TextBlock Text="  根目录：" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                <TextBlock x:Name="RootPathText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Width="420"/>
+                <Button x:Name="StartStopServerBtn" Content="启动服务器" Click="StartStopServerBtn_Click" Margin="12,0,0,0"/>
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Path navigation bar -->
+        <Grid Grid.Row="1" Margin="0,12,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Image Source="ms-appx:///Assets/Folder.png" Width="28" Height="28" Grid.Column="0"/>
+            <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto">
+                <StackPanel Orientation="Horizontal" x:Name="BreadcrumbPanel"/>
+            </ScrollViewer>
+            <Button Grid.Column="2" Content="向上" Click="UpButton_Click"/>
+        </Grid>
+
+        <!-- File/Folder List -->
+        <ListView x:Name="ItemsListView" Grid.Row="2" SelectionMode="Multiple" IsItemClickEnabled="True" ItemClick="ItemsListView_ItemClick"
+                  Holding="ItemsListView_Holding" RightTapped="ItemsListView_RightTapped">
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="local:ServerPageFileItem">
+                    <Grid Padding="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="40"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="150"/>
+                        </Grid.ColumnDefinitions>
+                        <Image Source="{x:Bind Icon}" Width="32" Height="32" Grid.Column="0"/>
+                        <StackPanel Orientation="Vertical" Grid.Column="1">
+                            <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{x:Bind Meta}" Foreground="Gray" FontSize="12"/>
+                        </StackPanel>
+                        <TextBlock Text="{x:Bind Modified}" Grid.Column="2" HorizontalAlignment="Right"/>
+                    </Grid>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+
+        <!-- Command bar (bottom) -->
+        <CommandBar Grid.Row="3" x:Name="BottomCommandBar">
+            <AppBarButton Icon="SelectAll" Label="选择" Click="SelectToggle_Click"/>
+            <AppBarButton Icon="Upload" Label="上传" Click="UploadBtn_Click"/>
+            <AppBarButton Icon="Add" Label="新建文件夹" Click="NewFolderBtn_Click"/>
+            <AppBarButton Icon="Delete" Label="删除" Click="DeleteBtn_Click"/>
+            <AppBarSeparator/>
+            <AppBarButton Icon="Download" Label="打包下载" Click="DownloadSelectedBtn_Click"/>
+            <AppBarButton Icon="Refresh" Label="刷新" Click="RefreshBtn_Click"/>
+            <AppBarButton Icon="Rename" Label="重命名" Click="RenameBtn_Click"/>
+            <AppBarButton Icon="Info" Label="属性" Click="PropertiesBtn_Click"/>
+        </CommandBar>
+
+    </Grid>
+</Page>

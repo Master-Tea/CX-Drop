@@ -14,6 +14,15 @@
             <TextBox x:Name="PortBox" Width="200"/>
             <TextBlock Text="临时文件大小限制 (MB)" Margin="0,12,0,0"/>
             <TextBox x:Name="SizeLimitBox" Width="200"/>
+            <TextBlock Text="IP 协议版本" Margin="0,12,0,0"/>
+            <ComboBox x:Name="IPModeCombo" Width="200">
+                <ComboBoxItem Content="IPv4" />
+                <ComboBoxItem Content="IPv6" />
+            </ComboBox>
+            <TextBlock Text="默认网卡类型" Margin="0,12,0,0"/>
+            <ComboBox x:Name="AdapterTypeCombo" Width="300">
+                <ComboBoxItem Content="自动" Tag="Auto"/>
+            </ComboBox>
             <TextBlock Text="磁贴更新速度" Margin="0,12,0,0"/>
             <StackPanel Orientation="Vertical">
                 <Slider x:Name="TileSpeedSlider" Width="300" Minimum="0" Maximum="2" TickFrequency="1" Value="2"/>
@@ -57,7 +66,7 @@
                 <Button Content="固定动态磁贴到桌面" Click="PinTile_Click" Width="220"/>
             </StackPanel>
 
-            <TextBlock Text="客户端版本：1.4.1" Margin="0,24,0,24" Foreground="Gray"/>
+            <TextBlock Text="客户端版本：1.5.0" Margin="0,24,0,24" Foreground="Gray"/>
             <TextBlock Text="© 2026 CX-Work 保留所有权利。" Foreground="Gray"/>
             <TextBlock Text="由茶香（Master Tea）开发打包发布" Foreground="Gray"/>
         </StackPanel>

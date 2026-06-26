@@ -4,8 +4,12 @@ using Windows.UI.Xaml;
 using Windows.UI.StartScreen;
 using Windows.Foundation;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
+using Windows.Networking;
+using Windows.Networking.Connectivity;
 
 namespace CX_Drop
 {
@@ -13,6 +17,8 @@ namespace CX_Drop
     {
         // default values
         private const string DefaultPort = "8080";
+        private const string DefaultIPMode = "IPv4";
+        private const string DefaultAdapterType = "Auto";
         private const string DefaultSizeLimitMB = "100";
         private const int DefaultTileSpeed = 2; // 0=slow,1=medium,2=fast (default fast)
 
@@ -22,7 +28,7 @@ namespace CX_Drop
         private const bool DefaultAutoSchedule = false;
         private const bool DefaultAutoStop = false;
         private const int DefaultAutoStopValue = 2;
-        private const string DefaultAutoStopUnit = "Ð¡Ê±"; // either "·ÖÖÓ" or "Ð¡Ê±"
+        private const string DefaultAutoStopUnit = "Ð¡Ê±"; // either "ï¿½ï¿½ï¿½ï¿½" or "Ð¡Ê±"
 
         public SettingsPage()
         {
@@ -42,6 +48,72 @@ namespace CX_Drop
 
             if (portBox != null) portBox.Text = (local.Values["Port"] ?? DefaultPort).ToString();
             if (sizeBox != null) sizeBox.Text = (local.Values["SizeLimitMB"] ?? DefaultSizeLimitMB).ToString();
+
+            var ipModeCombo = this.FindName("IPModeCombo") as ComboBox;
+            if (ipModeCombo != null)
+            {
+                var mode = (local.Values["IPMode"] ?? DefaultIPMode).ToString();
+                ipModeCombo.SelectedIndex = (mode == "IPv6") ? 1 : 0;
+            }
+
+            // Populate adapter type combo with detected adapters
+            try
+            {
+                var adapterCombo = this.FindName("AdapterTypeCombo") as ComboBox;
+                if (adapterCombo != null)
+                {
+                    string savedKey = (local.Values["AdapterType"] ?? DefaultAdapterType).ToString();
+
+                    // Build list of detected adapter types
+                    var items = new List<ComboBoxItem>();
+                    items.Add(new ComboBoxItem { Content = "è‡ªåŠ¨", Tag = "Auto" });
+
+                    var hostnames = await Task.Run(() => NetworkInformation.GetHostNames());
+                    var seenTypes = new HashSet<uint>();
+                    bool useIPv6 = (local.Values["IPMode"] ?? DefaultIPMode).ToString() == "IPv6";
+                    var targetType = useIPv6 ? HostNameType.Ipv6 : HostNameType.Ipv4;
+
+                    foreach (var h in hostnames)
+                    {
+                        if (h.Type != targetType) continue;
+                        var na = h.IPInformation?.NetworkAdapter;
+                        if (na == null) continue;
+                        uint iana = na.IanaInterfaceType;
+                        if (seenTypes.Contains(iana)) continue;
+                        seenTypes.Add(iana);
+
+                        string typeName;
+                        string key;
+                        if (iana == 71) { typeName = "Wi-Fi"; key = "WiFi"; }
+                        else if (iana == 243 || iana == 244) { typeName = "ç§»åŠ¨çƒ­ç‚¹"; key = "MobileHotspot"; }
+                        else if (iana == 6) { typeName = "ä»¥å¤ªç½‘"; key = "Ethernet"; }
+                        else continue;
+
+                        // Get the IP for this adapter for display
+                        var ip = h.CanonicalName;
+                        if ((useIPv6 && ip == "::1") || (!useIPv6 && ip.StartsWith("127."))) continue;
+
+                        var item = new ComboBoxItem
+                        {
+                            Content = $"{typeName} - {ip}",
+                            Tag = key
+                        };
+                        items.Add(item);
+                    }
+
+                    adapterCombo.Items.Clear();
+                    foreach (var item in items) adapterCombo.Items.Add(item);
+
+                    // Restore saved selection
+                    for (int i = 0; i < adapterCombo.Items.Count; i++)
+                    {
+                        if ((adapterCombo.Items[i] as ComboBoxItem)?.Tag?.ToString() == savedKey)
+                        { adapterCombo.SelectedIndex = i; break; }
+                    }
+                    if (adapterCombo.SelectedIndex < 0) adapterCombo.SelectedIndex = 0;
+                }
+            }
+            catch { }
 
             int speed = DefaultTileSpeed;
             try { if (local.Values.ContainsKey("TileSpeed")) speed = int.Parse(local.Values["TileSpeed"].ToString()); } catch { }
@@ -91,6 +163,21 @@ namespace CX_Drop
 
             if (portBox != null) local.Values["Port"] = portBox.Text;
             if (sizeBox != null) local.Values["SizeLimitMB"] = sizeBox.Text;
+
+            var ipModeCombo = this.FindName("IPModeCombo") as ComboBox;
+            if (ipModeCombo != null)
+            {
+                var item = ipModeCombo.SelectedItem as ComboBoxItem;
+                local.Values["IPMode"] = item?.Content?.ToString() ?? DefaultIPMode;
+            }
+
+            var adapterCombo = this.FindName("AdapterTypeCombo") as ComboBox;
+            if (adapterCombo != null)
+            {
+                var item = adapterCombo.SelectedItem as ComboBoxItem;
+                local.Values["AdapterType"] = item?.Tag?.ToString() ?? DefaultAdapterType;
+            }
+
             int speed = tileSlider != null ? (int)tileSlider.Value : DefaultTileSpeed; // 0/1/2
             local.Values["TileSpeed"] = speed.ToString();
             // map speed to pct used by MainPage: slow=30, medium=60, fast=120
@@ -119,7 +206,7 @@ namespace CX_Drop
                 if (autoStopToggle != null) local.Values["AutoStopEnabled"] = autoStopToggle.IsOn.ToString();
                 int val = 0; if (autoStopBox != null) int.TryParse(autoStopBox.Text, out val);
                 local.Values["AutoStopValue"] = val.ToString();
-                var unit = "·ÖÖÓ";
+                var unit = "ï¿½ï¿½ï¿½ï¿½";
                 if (unitCombo != null) unit = (unitCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? unit;
                 local.Values["AutoStopUnit"] = unit;
             }
@@ -169,6 +256,10 @@ namespace CX_Drop
 
             if (portBox != null) portBox.Text = DefaultPort;
             if (sizeBox != null) sizeBox.Text = DefaultSizeLimitMB;
+            var ipModeCombo = this.FindName("IPModeCombo") as ComboBox;
+            if (ipModeCombo != null) ipModeCombo.SelectedIndex = 0;
+            var adapterCombo = this.FindName("AdapterTypeCombo") as ComboBox;
+            if (adapterCombo != null && adapterCombo.Items.Count > 0) adapterCombo.SelectedIndex = 0;
             if (tileSlider != null) tileSlider.Value = DefaultTileSpeed;
 
             if (autoSchedToggle != null) autoSchedToggle.IsOn = DefaultAutoSchedule;
@@ -182,6 +273,8 @@ namespace CX_Drop
             var local = ApplicationData.Current.LocalSettings;
             local.Values["Port"] = DefaultPort;
             local.Values["SizeLimitMB"] = DefaultSizeLimitMB;
+            local.Values["IPMode"] = DefaultIPMode;
+            local.Values["AdapterType"] = DefaultAdapterType;
             local.Values["TileSpeed"] = DefaultTileSpeed.ToString();
             local.Values["TileFreqPct"] = "120"; // fast
 
@@ -214,7 +307,7 @@ namespace CX_Drop
             var tileId = "CXDropSecondaryTile";
             if (SecondaryTile.Exists(tileId))
             {
-                var dialog = new ContentDialog { Title = "ÌáÊ¾", Content = "ÒÑ´æÔÚ´Ë¶¯Ì¬´ÅÌù", CloseButtonText = "È·¶¨" };
+                var dialog = new ContentDialog { Title = "ï¿½ï¿½Ê¾", Content = "ï¿½Ñ´ï¿½ï¿½Ú´Ë¶ï¿½Ì¬ï¿½ï¿½ï¿½ï¿½", CloseButtonText = "È·ï¿½ï¿½" };
                 await dialog.ShowAsync();
                 return;
             }
@@ -234,7 +327,7 @@ namespace CX_Drop
             tile.VisualElements.ShowNameOnSquare150x150Logo = true;
 
             bool isPinned = await tile.RequestCreateAsync();
-            var resultDialog = new ContentDialog { Title = "²Ù×÷½á¹û", Content = isPinned ? "ÒÑ½«¶¯Ì¬´ÅÌù¹Ì¶¨µ½¿ªÊ¼ÆÁÄ»" : "Î´ÄÜ¹Ì¶¨¶¯Ì¬´ÅÌù", CloseButtonText = "È·¶¨" };
+            var resultDialog = new ContentDialog { Title = "ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½", Content = isPinned ? "ï¿½Ñ½ï¿½ï¿½ï¿½Ì¬ï¿½ï¿½ï¿½ï¿½ï¿½Ì¶ï¿½ï¿½ï¿½ï¿½ï¿½Ê¼ï¿½ï¿½Ä»" : "Î´ï¿½Ü¹Ì¶ï¿½ï¿½ï¿½Ì¬ï¿½ï¿½ï¿½ï¿½", CloseButtonText = "È·ï¿½ï¿½" };
             await resultDialog.ShowAsync();
         }
     }

@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Windows.Foundation;
+using Windows.Networking;
 using Windows.Networking.Sockets;
 using Windows.Storage;
 using Windows.Storage.Streams;
@@ -15,13 +16,14 @@ using Windows.ApplicationModel.Core;
 using CX_Drop.Helpers;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.ApplicationModel;
-using System.Runtime.InteropServices; // Ìí¼Ó´Ë using Ö¸Áî
+using System.Runtime.InteropServices; // ï¿½ï¿½ï¿½Ó´ï¿½ using Ö¸ï¿½ï¿½
 
 namespace CX_Drop.Http
 {
     public class SimpleHttpServer
     {
         private StreamSocketListener _listener;
+        private bool _useIPv6;
         public int Port { get; private set; }
         public bool IsRunning { get; private set; }
         public ObservableCollection<FileItem> FileList { get; set; }
@@ -30,11 +32,12 @@ namespace CX_Drop.Http
         // cache packaged icon files
         private static List<StorageFile> _iconFiles;
 
-        public SimpleHttpServer(int port, ObservableCollection<FileItem> fileList, string password = null)
+        public SimpleHttpServer(int port, ObservableCollection<FileItem> fileList, string password = null, bool useIPv6 = false)
         {
             Port = port;
             FileList = fileList;
             Password = password;
+            _useIPv6 = useIPv6;
         }
 
         public async Task<bool> StartAsync()
@@ -59,7 +62,15 @@ namespace CX_Drop.Http
 
             try
             {
-                await _listener.BindServiceNameAsync(Port.ToString());
+                if (_useIPv6)
+                {
+                    var anyIpv6 = new HostName("::");
+                    await _listener.BindEndpointAsync(anyIpv6, Port.ToString());
+                }
+                else
+                {
+                    await _listener.BindServiceNameAsync(Port.ToString());
+                }
                 IsRunning = true;
                 return true;
             }
@@ -537,7 +548,7 @@ namespace CX_Drop.Http
 <html>
 <head>
 <meta charset='utf-8'>
-<title>CX Drop - ¼òµ¥ÎÄ¼þ½ÓÊÕ</title>
+<title>CX Drop - ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½ï¿½ï¿½ï¿½</title>
 <meta name='viewport' content='width=device-width,initial-scale=1,user-scalable=no'>
 <style>
 body{font-family:Segoe UI,Arial,sans-serif;max-width:100vw;margin:0;padding:0;background:#f8f8f8;}
@@ -556,11 +567,11 @@ a.filename-link{color:#0066cc;text-decoration:underline}
 </head>
 <body>
 <div class='container'>
-<h2>CX Drop - ¼òµ¥ÎÄ¼þ½ÓÊÕ</h2>
+<h2>CX Drop - ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½ï¿½ï¿½ï¿½</h2>
 <form id='uploadForm' method='post' enctype='multipart/form-data' action='/upload' onsubmit='return false;'>
 <input type='file' id='fileInput' name='file' multiple style='width:100%;max-width:100%;'/>
 <div class='progress-bar' id='progressBar' style='display:none;'><div class='progress-bar-inner' id='progressBarInner'></div></div>
-<button type='button' style='width:100%;margin-top:8px;' onclick='doUpload()'>ÉÏ´«</button>
+<button type='button' style='width:100%;margin-top:8px;' onclick='doUpload()'>ï¿½Ï´ï¿½</button>
 </form>
 <hr/>
 <div id='list'></div>
@@ -587,7 +598,7 @@ function doUpload(){
   if(uploading) return;
   var input=document.getElementById('fileInput');
   var files=input.files;
-  if(!files || !files.length) return alert('ÇëÑ¡ÔñÎÄ¼þ');
+  if(!files || !files.length) return alert('ï¿½ï¿½Ñ¡ï¿½ï¿½ï¿½Ä¼ï¿½');
 
   getList(function(items){
     var exists = {};
@@ -601,26 +612,26 @@ function doUpload(){
         form.append('file', files[j]);
         added++;
       }
-      if(duplicate) alert('²¿·ÖÎÄ¼þÒÑ´æÔÚ£¬ÒÑÌø¹ýÖØ¸´ÎÄ¼þ');
-      if(added===0) return alert('Ã»ÓÐÒªÉÏ´«µÄÎÄ¼þ');
+      if(duplicate) alert('ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½Ñ´ï¿½ï¿½Ú£ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ø¸ï¿½ï¿½Ä¼ï¿½');
+      if(added===0) return alert('Ã»ï¿½ï¿½Òªï¿½Ï´ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½');
 
       var xhr = new XMLHttpRequest();
       xhr.open('POST', '/upload', true);
       if(xhr.upload && ('onprogress' in xhr.upload)){
         xhr.upload.onprogress = function(e){ if(e.lengthComputable){ var percent = Math.round(e.loaded*100/e.total); document.getElementById('progressBar').style.display='block'; document.getElementById('progressBarInner').style.width = percent + '%'; } };
       }
-      xhr.onload = function(){ document.getElementById('progressBar').style.display='none'; document.getElementById('progressBarInner').style.width='0'; uploading = false; if(xhr.status>=200 && xhr.status<300){ loadList(); } else { alert('ÉÏ´«Ê§°Ü'); } };
-      xhr.onerror = function(){ uploading = false; alert('ÉÏ´«Ê§°Ü'); };
-      uploading = true; try{ xhr.send(form); }catch(e){ uploading=false; alert('ÉÏ´«Ê§°Ü'); }
+      xhr.onload = function(){ document.getElementById('progressBar').style.display='none'; document.getElementById('progressBarInner').style.width='0'; uploading = false; if(xhr.status>=200 && xhr.status<300){ loadList(); } else { alert('ï¿½Ï´ï¿½Ê§ï¿½ï¿½'); } };
+      xhr.onerror = function(){ uploading = false; alert('ï¿½Ï´ï¿½Ê§ï¿½ï¿½'); };
+      uploading = true; try{ xhr.send(form); }catch(e){ uploading=false; alert('ï¿½Ï´ï¿½Ê§ï¿½ï¿½'); }
 
     } else {
-      if(duplicate) alert('²¿·ÖÎÄ¼þÒÑ´æÔÚ£¬ÒÑÌø¹ýÖØ¸´ÎÄ¼þ');
+      if(duplicate) alert('ï¿½ï¿½ï¿½ï¿½ï¿½Ä¼ï¿½ï¿½Ñ´ï¿½ï¿½Ú£ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ø¸ï¿½ï¿½Ä¼ï¿½');
       var iframe = document.createElement('iframe'); iframe.name = 'upload_iframe_' + (new Date()).getTime(); iframe.style.display = 'none'; document.body.appendChild(iframe);
       var formEl = document.createElement('form'); formEl.method = 'post'; formEl.enctype = 'multipart/form-data'; formEl.action = '/upload'; formEl.target = iframe.name;
       var clone = input.cloneNode(); input.parentNode.insertBefore(clone, input);
       formEl.appendChild(input); document.body.appendChild(formEl);
       iframe.onload = function(){ try{ if(formEl.parentNode) formEl.parentNode.removeChild(formEl); if(iframe.parentNode) iframe.parentNode.removeChild(iframe); loadList(); }catch(e){} uploading = false; };
-      uploading = true; try{ formEl.submit(); }catch(e){ uploading=false; alert('ÉÏ´«Ê§°Ü'); }
+      uploading = true; try{ formEl.submit(); }catch(e){ uploading=false; alert('ï¿½Ï´ï¿½Ê§ï¿½ï¿½'); }
     }
   });
 }
