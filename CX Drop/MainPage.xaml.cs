@@ -1276,6 +1276,7 @@ namespace CX_Drop
                 notifier.Show(toast);
             }
             catch { }
+            await Task.CompletedTask;
         }
 
         private async void CopyIpButton_Click(object sender, RoutedEventArgs e)
