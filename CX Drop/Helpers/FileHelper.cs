@@ -1,24 +1,103 @@
 using System;
 using System.Threading.Tasks;
 using Windows.Storage;
-using Windows.ApplicationModel;
+using Windows.Storage.AccessCache;
 
 namespace CX_Drop.Helpers
 {
     public static class FileHelper
     {
+        private const string TempFolderTokenKey = "TempFolderToken";
+
         public static async Task<StorageFolder> GetTempFolderAsync()
         {
-            var baseFolder = ApplicationData.Current.LocalFolder;
-            var folder = await baseFolder.CreateFolderAsync("CX Drop", CreationCollisionOption.OpenIfExists);
-            return folder;
+            var settings = ApplicationData.Current.LocalSettings;
+            var token = settings.Values[TempFolderTokenKey] as string;
+            if (!string.IsNullOrEmpty(token))
+            {
+                try
+                {
+                    return await StorageApplicationPermissions.FutureAccessList.GetFolderAsync(token);
+                }
+                catch
+                {
+                    settings.Values.Remove(TempFolderTokenKey);
+                    if (StorageApplicationPermissions.FutureAccessList.ContainsItem(token))
+                        StorageApplicationPermissions.FutureAccessList.Remove(token);
+                }
+            }
+
+            return await GetDefaultTempFolderAsync();
         }
+
+        public static async Task SetTempFolderAsync(StorageFolder newFolder)
+        {
+            if (newFolder == null)
+                throw new ArgumentNullException(nameof(newFolder));
+
+            var settings = ApplicationData.Current.LocalSettings;
+            var previousToken = settings.Values[TempFolderTokenKey] as string;
+            var previousFolder = await GetTempFolderAsync();
+            if (string.Equals(previousFolder.Path, newFolder.Path, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var newToken = StorageApplicationPermissions.FutureAccessList.Add(newFolder);
+            try
+            {
+                await MoveFilesAsync(previousFolder, newFolder);
+                settings.Values[TempFolderTokenKey] = newToken;
+
+                if (!string.IsNullOrEmpty(previousToken) && StorageApplicationPermissions.FutureAccessList.ContainsItem(previousToken))
+                    StorageApplicationPermissions.FutureAccessList.Remove(previousToken);
+            }
+            catch
+            {
+                if (StorageApplicationPermissions.FutureAccessList.ContainsItem(newToken))
+                    StorageApplicationPermissions.FutureAccessList.Remove(newToken);
+                throw;
+            }
+        }
+
+        public static async Task RestoreDefaultTempFolderAsync()
+        {
+            var settings = ApplicationData.Current.LocalSettings;
+            var previousToken = settings.Values[TempFolderTokenKey] as string;
+            if (string.IsNullOrEmpty(previousToken))
+                return;
+
+            var previousFolder = await GetTempFolderAsync();
+            var defaultFolder = await GetDefaultTempFolderAsync();
+            await MoveFilesAsync(previousFolder, defaultFolder);
+
+            settings.Values.Remove(TempFolderTokenKey);
+            if (StorageApplicationPermissions.FutureAccessList.ContainsItem(previousToken))
+                StorageApplicationPermissions.FutureAccessList.Remove(previousToken);
+        }
+
         public static async Task ClearTempFolderAsync()
         {
             var folder = await GetTempFolderAsync();
             var files = await folder.GetFilesAsync();
             foreach (var file in files)
             {
+                await file.DeleteAsync();
+            }
+        }
+
+        private static async Task<StorageFolder> GetDefaultTempFolderAsync()
+        {
+            return await ApplicationData.Current.LocalFolder.CreateFolderAsync("CX Drop", CreationCollisionOption.OpenIfExists);
+        }
+
+        private static async Task MoveFilesAsync(StorageFolder source, StorageFolder destination)
+        {
+            if (string.Equals(source.Path, destination.Path, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var files = await source.GetFilesAsync();
+            foreach (var file in files)
+            {
+                await file.CopyAsync(destination, file.Name, NameCollisionOption.GenerateUniqueName);
                 await file.DeleteAsync();
             }
         }

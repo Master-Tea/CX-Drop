@@ -29,11 +29,11 @@ using Windows.Storage.Search;
 using Windows.Foundation;
 using Windows.UI.Notifications;
 using Windows.Data.Xml.Dom;
-using Windows.UI.StartScreen;
 using Windows.Networking.Sockets;
 using Windows.Networking; // added to reference HostNameType
 using System.Text;
 using Windows.UI.Xaml.Input;
+using Windows.UI.Xaml.Navigation;
 
 namespace CX_Drop
 {
@@ -71,6 +71,9 @@ namespace CX_Drop
         // keep a reference to the internal ScrollViewer to control scroll behavior
         private ScrollViewer _fileListScrollViewer = null;
 
+        // debounce timer for tile updates
+        private DispatcherTimer _tileDebounceTimer;
+
         public MainPage()
         {
             this.InitializeComponent();
@@ -94,6 +97,21 @@ namespace CX_Drop
 
             // Refresh IPs when network changes (e.g., switching from wired to WiFi)
             NetworkInformation.NetworkStatusChanged += NetworkStatusChanged;
+
+            // Push initial tile content so the primary tile shows dynamic content
+            ScheduleTileUpdate();
+        }
+
+        protected override async void OnNavigatedTo(NavigationEventArgs e)
+        {
+            base.OnNavigatedTo(e);
+            if (e.NavigationMode != NavigationMode.Back)
+                return;
+
+            StopMonitoringTempFolder();
+            await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Clear());
+            await LoadTempFilesAsync();
+            await StartMonitoringTempFolderAsync();
         }
 
         // Apply schedule settings read from local settings and start scheduler timer
@@ -466,7 +484,7 @@ namespace CX_Drop
                 await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, UpdateSelectAllCheckboxState);
 
                 // update secondary tile to reflect any changes
-                await UpdateSecondaryTileAsync();
+                ScheduleTileUpdate();
             }
             catch
             {
@@ -478,54 +496,39 @@ namespace CX_Drop
         {
             try
             {
-                var tileId = "CXDropSecondaryTile";
-
-                // Ensure secondary tile exists and has logos for all sizes so user can pick small/medium/wide/large
-                if (SecondaryTile.Exists(tileId))
+                // Check if dynamic tile is enabled
+                bool tileEnabled = true;
+                try
                 {
-                    try
-                    {
-                        var existing = new SecondaryTile(tileId);
-                        // assign logos from package assets (ensure these files exist in manifest)
-                        try { existing.VisualElements.Square150x150Logo = new Uri("ms-appx:///Assets/Square150x150Logo.png"); } catch { }
-                        try { existing.VisualElements.Wide310x150Logo = new Uri("ms-appx:///Assets/Wide310x150Logo.png"); } catch { }
-                        try { existing.VisualElements.Square310x310Logo = new Uri("ms-appx:///Assets/LargeTile.png"); } catch { }
-                        try { existing.VisualElements.Square71x71Logo = new Uri("ms-appx:///Assets/SmallTile.png"); } catch { }
-                        // show app name on tiles to be safer for visibility
-                        try { existing.VisualElements.ShowNameOnSquare150x150Logo = true; } catch { }
-                        try { existing.VisualElements.ShowNameOnWide310x150Logo = true; } catch { }
-                        try { existing.VisualElements.ShowNameOnSquare310x310Logo = true; } catch { }
-                        // apply update
-                        try { await existing.UpdateAsync(); } catch { }
-                    }
-                    catch { /* ignore failures updating visuals */ }
+                    var local = Windows.Storage.ApplicationData.Current.LocalSettings;
+                    if (local.Values.ContainsKey("TileEnabled"))
+                        bool.TryParse(local.Values["TileEnabled"]?.ToString(), out tileEnabled);
                 }
+                catch { }
 
-                if (!SecondaryTile.Exists(tileId)) return;
+                if (!tileEnabled)
+                {
+                    ClearTileContent();
+                    return;
+                }
 
                 string statusText = (_server != null && _server.IsRunning) ? "运行中" : "已停止";
                 int count = 0;
-                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => { count = _fileList?.Count ?? 0; });
-
-                // get recent file names (most recent first)
-                var recentFiles = _fileList.OrderByDescending(f => f.UploadTime).Select(f => f.FileName).ToList();
-
-                // prepare header line
-                var header = $"服务器：{statusText}  列表中有 {count} 个文件";
-
-                // helper to escape xml
-                string EscapeXml(string s) => string.IsNullOrEmpty(s) ? string.Empty : s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;").Replace("'", "&apos;");
-                string Truncate(string s, int max)
+                long totalSize = 0;
+                List<FileItem> sortedFiles = null;
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
                 {
-                    if (string.IsNullOrEmpty(s)) return string.Empty;
-                    if (s.Length <= max) return s;
-                    return s.Substring(0, Math.Max(0, max - 3)) + "...";
-                }
+                    count = _fileList?.Count ?? 0;
+                    totalSize = _fileList?.Sum(f => f.FileSize) ?? 0;
+                    sortedFiles = _fileList?
+                        .OrderByDescending(f => f.IsPinned)
+                        .ThenByDescending(f => f.UploadTime)
+                        .ToList() ?? new List<FileItem>();
+                });
 
-                var updater = TileUpdateManager.CreateTileUpdaterForSecondaryTile(tileId);
+                var updater = TileUpdateManager.CreateTileUpdaterForApplication();
                 updater.EnableNotificationQueue(true);
                 updater.Clear();
-                // remove previously scheduled notifications
                 try
                 {
                     var scheduled = updater.GetScheduledTileNotifications();
@@ -533,7 +536,25 @@ namespace CX_Drop
                 }
                 catch { }
 
-                // read tile update frequency from settings (percent)
+                // Update badge with file count
+                try
+                {
+                    var badgeUpdater = BadgeUpdateManager.CreateBadgeUpdaterForApplication();
+                    if (count > 0)
+                    {
+                        var badgeXml = BadgeUpdateManager.GetTemplateContent(BadgeTemplateType.BadgeNumber);
+                        var badgeElement = badgeXml.GetElementsByTagName("badge")[0] as XmlElement;
+                        badgeElement.SetAttribute("value", count.ToString());
+                        badgeUpdater.Update(new BadgeNotification(badgeXml));
+                    }
+                    else
+                    {
+                        badgeUpdater.Clear();
+                    }
+                }
+                catch { }
+
+                // Read tile update frequency from settings
                 int pct = 60;
                 try
                 {
@@ -541,133 +562,56 @@ namespace CX_Drop
                     if (local.Values.ContainsKey("TileFreqPct")) int.TryParse(local.Values["TileFreqPct"]?.ToString(), out pct);
                 }
                 catch { }
-                pct = Math.Max(10, Math.Min(200, pct)); // allow wider range but clamp
+                pct = Math.Max(10, Math.Min(200, pct));
+                double intervalMinutes = Math.Max(1.0, 1.0 * (100.0 / pct));
 
-                // base interval in minutes, lower => faster flips; scheduled tile requires at least 1 minute interval
-                double baseIntervalMinutes = 1.0; // 1 minute base
-                double intervalMinutes = baseIntervalMinutes * (100.0 / pct);
-                if (intervalMinutes < 1.0) intervalMinutes = 1.0; // minimum 1 minute
+                if (sortedFiles == null) sortedFiles = new List<FileItem>();
 
-                if (recentFiles == null) recentFiles = new List<string>();
+                const int capMedium = 2;
+                const int capWide = 3;
+                const int capLarge = 3;
 
-                // capacities per size
-                const int capMedium = 2; // square150 pages
-                const int capWide = 3;   // wide shows up to 3, no paging
-                const int capLarge = 6;  // large shows up to 6, no paging (random when >6)
-
-                if (recentFiles.Count == 0)
+                if (sortedFiles.Count == 0)
                 {
-                    // single immediate notification with header only
-                    var xmlSingle = new StringBuilder();
-                    xmlSingle.Append("<tile>");
-                    xmlSingle.Append("<visual version='2'>");
-                    xmlSingle.Append("<binding template='TileSquare150x150Text04'>");
-                    xmlSingle.AppendFormat("<text id='1'>{0}</text>", EscapeXml(header));
-                    xmlSingle.Append("</binding>");
-                    xmlSingle.Append("<binding template='TileWide310x150Text09'>");
-                    xmlSingle.AppendFormat("<text id='1'>{0}</text>", EscapeXml(header));
-                    xmlSingle.Append("</binding>");
-                    xmlSingle.Append("<binding template='TileSquare310x310TextList'>");
-                    xmlSingle.AppendFormat("<text id='1'>{0}</text>", EscapeXml(header));
-                    xmlSingle.Append("</binding>");
-                    xmlSingle.Append("</visual>");
-                    xmlSingle.Append("</tile>");
-                    try { var doc = new XmlDocument(); doc.LoadXml(xmlSingle.ToString()); updater.Update(new TileNotification(doc)); } catch { }
+                    var xmlEmpty = BuildTileXml(statusText, count, 0,
+                        new List<FileItem>(), new List<FileItem>(), new List<FileItem>());
+                    try { var doc = new XmlDocument(); doc.LoadXml(xmlEmpty); updater.Update(new TileNotification(doc)); } catch { }
                     return;
                 }
 
-                // Prepare wide (single set) - take first up to 3
-                var wideNames = recentFiles.Take(capWide).Select(x => Truncate(x, 30)).ToList();
+                int totalPages = (sortedFiles.Count + capMedium - 1) / capMedium;
+                totalPages = Math.Min(totalPages, 12);
 
-                // Prepare large (single set). If more than capLarge, choose random capLarge distinct files
-                List<string> largeNames;
-                if (recentFiles.Count <= capLarge)
-                {
-                    largeNames = recentFiles.Take(capLarge).Select(x => Truncate(x, 45)).ToList();
-                }
-                else
-                {
-                    // random sample of capLarge
-                    var rnd = new Random();
-                    var indices = Enumerable.Range(0, recentFiles.Count).OrderBy(_ => rnd.Next()).Take(capLarge).ToList();
-                    largeNames = indices.Select(idx => Truncate(recentFiles[idx], 45)).ToList();
-                }
-
-                // Number of medium pages required: ceil(n/2)
-                int slidesMedium = (recentFiles.Count + capMedium - 1) / capMedium;
-                // Limit slides to reasonable number
-                slidesMedium = Math.Min(slidesMedium, 12);
-
-                // Schedule notifications for each medium page at intervals so medium tile flips
-                // Use local time for scheduling (ScheduledTileNotification expects local delivery time)
                 var now = DateTimeOffset.Now;
-                for (int p = 0; p < slidesMedium; p++)
+                for (int p = 0; p < totalPages; p++)
                 {
-                    var med = recentFiles.Skip(p * capMedium).Take(capMedium).Select(x => Truncate(x, 20)).ToList();
+                    var medItems = sortedFiles.Skip(p * capMedium).Take(capMedium).ToList();
+                    var wideItems = sortedFiles.Skip(p * capWide).Take(capWide).ToList();
+                    var largeItems = sortedFiles.Skip(p * capLarge).Take(capLarge).ToList();
 
-                    var xml = new StringBuilder();
-                    xml.Append("<tile>");
-                    xml.Append("<visual version='2'>");
-
-                    // medium (square150) - header + up to 2 names (this changes per page)
-                    xml.Append("<binding template='TileSquare150x150Text04'>");
-                    xml.AppendFormat("<text id='1'>{0}</text>", EscapeXml(header));
-                    for (int j = 0; j < med.Count; j++) xml.AppendFormat("<text id='{0}'>{1}</text>", j + 2, EscapeXml(med[j] ?? string.Empty));
-                    xml.Append("</binding>");
-
-                    // wide (wide310) - header + up to 3 names (fixed across pages)
-                    xml.Append("<binding template='TileWide310x150Text09'>");
-                    xml.AppendFormat("<text id='1'>{0}</text>", EscapeXml(header));
-                    for (int j = 0; j < wideNames.Count; j++) xml.AppendFormat("<text id='{0}'>{1}</text>", j + 2, EscapeXml(wideNames[j] ?? string.Empty));
-                    xml.Append("</binding>");
-
-                    // large (square310) - header + up to 6 names (fixed across pages)
-                    xml.Append("<binding template='TileSquare310x310TextList'>");
-                    xml.AppendFormat("<text id='1'>{0}</text>", EscapeXml(header));
-                    for (int j = 0; j < largeNames.Count; j++) xml.AppendFormat("<text id='{0}'>{1}</text>", j + 2, EscapeXml(largeNames[j] ?? string.Empty));
-                    xml.Append("</binding>");
-
-                    xml.Append("</visual>");
-                    xml.Append("</tile>");
+                    var xml = BuildTileXml(statusText, count, totalSize, medItems, wideItems, largeItems);
 
                     try
                     {
                         var doc = new XmlDocument();
-                        doc.LoadXml(xml.ToString());
+                        doc.LoadXml(xml);
                         var scheduledTime = now.AddMinutes(p * intervalMinutes);
-                        // ensure scheduled time is in the future and at least 1 minute ahead
                         if (scheduledTime <= DateTimeOffset.Now) scheduledTime = DateTimeOffset.Now.AddMinutes(1);
                         var scheduled = new ScheduledTileNotification(doc, scheduledTime);
-                        // give each notification a unique ID so we can remove later if needed
                         scheduled.Id = "CXDropTilePage_" + p;
                         updater.AddToSchedule(scheduled);
                     }
                     catch { }
                 }
 
-                // Also push one immediate notification to ensure tile updates quickly
+                // Push immediate notification for page 0
                 try
                 {
-                    var firstMed = recentFiles.Take(capMedium).Select(x => Truncate(x, 20)).ToList();
-                    var xmlNow = new StringBuilder();
-                    xmlNow.Append("<tile>");
-                    xmlNow.Append("<visual version='2'>");
-                    xmlNow.Append("<binding template='TileSquare150x150Text04'>");
-                    xmlNow.AppendFormat("<text id='1'>{0}</text>", EscapeXml(header));
-                    for (int j = 0; j < firstMed.Count; j++) xmlNow.AppendFormat("<text id='{0}'>{1}</text>", j + 2, EscapeXml(firstMed[j] ?? string.Empty));
-                    xmlNow.Append("</binding>");
-                    xmlNow.Append("<binding template='TileWide310x150Text09'>");
-                    xmlNow.AppendFormat("<text id='1'>{0}</text>", EscapeXml(header));
-                    for (int j = 0; j < wideNames.Count; j++) xmlNow.AppendFormat("<text id='{0}'>{1}</text>", j + 2, EscapeXml(wideNames[j] ?? string.Empty));
-                    xmlNow.Append("</binding>");
-                    xmlNow.Append("<binding template='TileSquare310x310TextList'>");
-                    xmlNow.AppendFormat("<text id='1'>{0}</text>", EscapeXml(header));
-                    for (int j = 0; j < largeNames.Count; j++) xmlNow.AppendFormat("<text id='{0}'>{1}</text>", j + 2, EscapeXml(largeNames[j] ?? string.Empty));
-                    xmlNow.Append("</binding>");
-                    xmlNow.Append("</visual>");
-                    xmlNow.Append("</tile>");
-
-                    var docNow = new XmlDocument(); docNow.LoadXml(xmlNow.ToString());
+                    var firstMed = sortedFiles.Take(capMedium).ToList();
+                    var firstWide = sortedFiles.Take(capWide).ToList();
+                    var firstLarge = sortedFiles.Take(capLarge).ToList();
+                    var xmlNow = BuildTileXml(statusText, count, totalSize, firstMed, firstWide, firstLarge);
+                    var docNow = new XmlDocument(); docNow.LoadXml(xmlNow);
                     updater.Update(new TileNotification(docNow));
                 }
                 catch { }
@@ -676,6 +620,125 @@ namespace CX_Drop
             {
                 // ignore tile update failures
             }
+        }
+
+        private string BuildTileXml(string statusText, int count, long totalSize, List<FileItem> medItems, List<FileItem> wideItems, List<FileItem> largeItems)
+        {
+            string EscapeXml(string s) => string.IsNullOrEmpty(s) ? string.Empty : s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;").Replace("'", "&apos;");
+            string Truncate(string s, int max)
+            {
+                if (string.IsNullOrEmpty(s)) return string.Empty;
+                if (s.Length <= max) return s;
+                return s.Substring(0, Math.Max(0, max - 3)) + "...";
+            }
+            string FormatSize(long bytes)
+            {
+                if (bytes < 1024) return $"{bytes} B";
+                if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
+                if (bytes < 1024L * 1024 * 1024) return $"{bytes / 1024.0 / 1024.0:F1} MB";
+                return $"{bytes / 1024.0 / 1024.0 / 1024.0:F2} GB";
+            }
+
+            var xml = new StringBuilder();
+            xml.Append("<tile><visual version='2'>");
+
+            // TileSmall - file count badge
+            xml.Append("<binding template='TileSmall' branding='none'>");
+            xml.AppendFormat("<text hint-style='titleNumeral' hint-align='center'>{0}</text>", count);
+            xml.Append("<text hint-style='captionSubtle' hint-align='center'>个文件</text>");
+            xml.Append("</binding>");
+
+            // TileMedium - header + file names
+            xml.Append("<binding template='TileMedium' branding='name'>");
+            xml.Append("<text hint-style='subtitle'>CX Drop</text>");
+            xml.AppendFormat("<text hint-style='captionSubtle'>{0} · {1}个文件</text>", EscapeXml(statusText), count);
+            foreach (var f in medItems)
+                xml.AppendFormat("<text hint-style='body'>{0}</text>", EscapeXml(Truncate(f.FileName, 20)));
+            xml.Append("</binding>");
+
+            // TileWide - two-column: status left, files right
+            xml.Append("<binding template='TileWide' branding='none'>");
+            xml.Append("<group><subgroup hint-weight='35'>");
+            xml.Append("<text hint-style='base' hint-align='left'>CX Drop</text>");
+            xml.AppendFormat("<text hint-style='captionSubtle' hint-wrap='false'>{0}</text>", EscapeXml(statusText));
+            xml.AppendFormat("<text hint-style='titleNumeral'>{0}</text>", count);
+            xml.Append("<text hint-style='captionSubtle'>个文件</text>");
+            xml.Append("</subgroup><subgroup hint-weight='65'>");
+            foreach (var f in wideItems)
+                xml.AppendFormat("<text hint-style='body'>{0}</text>", EscapeXml(Truncate(f.FileName, 30)));
+            if (wideItems.Count == 0)
+                xml.Append("<text hint-style='body'>-</text>");
+            xml.Append("</subgroup></group>");
+            xml.Append("</binding>");
+
+            // TileLarge - two-column: status left, files+sizes right
+            xml.Append("<binding template='TileLarge' branding='none'>");
+            xml.Append("<group><subgroup hint-weight='40'>");
+            xml.Append("<text hint-style='base' hint-align='left'>CX Drop</text>");
+            xml.AppendFormat("<text hint-style='captionSubtle' hint-wrap='false'>{0}</text>", EscapeXml(statusText));
+            xml.AppendFormat("<text hint-style='titleNumeral'>{0}</text>", count);
+            xml.Append("<text hint-style='captionSubtle'>个文件</text>");
+            xml.AppendFormat("<text hint-style='captionSubtle'>总大小 {0}</text>", EscapeXml(FormatSize(totalSize)));
+            xml.Append("</subgroup><subgroup hint-weight='60'>");
+            foreach (var f in largeItems)
+            {
+                xml.AppendFormat("<text hint-style='body'>{0}</text>", EscapeXml(Truncate(f.FileName, 35)));
+                xml.AppendFormat("<text hint-style='captionSubtle'>{0}</text>", EscapeXml(FormatSize(f.FileSize)));
+            }
+            if (largeItems.Count == 0)
+                xml.Append("<text hint-style='body'>-</text>");
+            xml.Append("</subgroup></group>");
+            xml.Append("</binding>");
+
+            xml.Append("</visual></tile>");
+            return xml.ToString();
+        }
+
+        private void ScheduleTileUpdate()
+        {
+            try
+            {
+                if (_tileDebounceTimer == null)
+                {
+                    _tileDebounceTimer = new DispatcherTimer();
+                    _tileDebounceTimer.Interval = TimeSpan.FromSeconds(2);
+                    _tileDebounceTimer.Tick += async (s, e) =>
+                    {
+                        _tileDebounceTimer.Stop();
+                        await UpdateSecondaryTileAsync();
+                    };
+                }
+                _tileDebounceTimer.Stop();
+                _tileDebounceTimer.Start();
+            }
+            catch
+            {
+                var _ = UpdateSecondaryTileAsync();
+            }
+        }
+
+        public void ClearTileContent()
+        {
+            try
+            {
+                var updater = TileUpdateManager.CreateTileUpdaterForApplication();
+                updater.Clear();
+                try
+                {
+                    var scheduled = updater.GetScheduledTileNotifications();
+                    foreach (var s in scheduled) updater.RemoveFromSchedule(s);
+                }
+                catch { }
+
+                // Clear badge
+                try
+                {
+                    var badgeUpdater = BadgeUpdateManager.CreateBadgeUpdaterForApplication();
+                    badgeUpdater.Clear();
+                }
+                catch { }
+            }
+            catch { }
         }
 
         private async void FileList_CollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
@@ -695,7 +758,7 @@ namespace CX_Drop
             await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => UpdatePinnedVisuals());
 
             // update tile to reflect new file count
-            await UpdateSecondaryTileAsync();
+            ScheduleTileUpdate();
         }
 
         private async Task SetIconForItemAsync(FileItem fi)
@@ -1172,7 +1235,7 @@ namespace CX_Drop
             finally
             {
                 await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => { try { SyncRing.IsActive = false; SyncRing.Visibility = Visibility.Collapsed; } catch { } UpdateSelectAllCheckboxState(); });
-                await UpdateSecondaryTileAsync();
+                ScheduleTileUpdate();
             }
         }
 
@@ -1537,7 +1600,7 @@ namespace CX_Drop
                 // update visuals for pinned state
                 UpdatePinnedVisuals();
 
-                var _ = UpdateSecondaryTileAsync();
+                ScheduleTileUpdate();
             }
             catch { }
         }
@@ -1677,7 +1740,7 @@ namespace CX_Drop
                 // update UI state
                 try { UpdateSelectAllCheckboxState(); } catch { }
                 try { UpdatePinnedVisuals(); } catch { }
-                try { await UpdateSecondaryTileAsync(); } catch { }
+                try { ScheduleTileUpdate(); } catch { }
             }
             catch { }
         }

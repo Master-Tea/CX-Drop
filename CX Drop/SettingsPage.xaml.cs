@@ -1,7 +1,6 @@
 using Windows.UI.Xaml.Controls;
 using Windows.Storage;
 using Windows.UI.Xaml;
-using Windows.UI.StartScreen;
 using Windows.Foundation;
 using System;
 using System.Collections.Generic;
@@ -12,6 +11,10 @@ using Windows.Networking;
 using Windows.Networking.Connectivity;
 using Windows.UI.Core;
 using Windows.UI.Xaml.Navigation;
+using Windows.Storage.Pickers;
+using Windows.System.Profile;
+using Windows.ApplicationModel;
+using CX_Drop.Helpers;
 
 namespace CX_Drop
 {
@@ -23,6 +26,7 @@ namespace CX_Drop
         private const string DefaultAdapterType = "Auto";
         private const string DefaultSizeLimitMB = "100";
         private const int DefaultTileSpeed = 2; // 0=slow,1=medium,2=fast (default fast)
+        private const bool DefaultTileEnabled = true;
 
         // defaults for scheduling
         private static readonly TimeSpan DefaultStartTime = TimeSpan.FromHours(8); // 08:00
@@ -36,6 +40,8 @@ namespace CX_Drop
         {
             this.InitializeComponent();
             LoadSettings();
+            _ = LoadTempFolderPathAsync();
+            LoadApplicationInfo();
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -142,6 +148,14 @@ namespace CX_Drop
             if (speed < 0 || speed > 2) speed = DefaultTileSpeed;
             if (tileSlider != null) tileSlider.Value = speed;
 
+            bool tileEnabled = DefaultTileEnabled;
+            try { if (local.Values.ContainsKey("TileEnabled")) bool.TryParse(local.Values["TileEnabled"]?.ToString(), out tileEnabled); } catch { }
+            var tileEnabledToggle = this.FindName("TileEnabledToggle") as ToggleSwitch;
+            if (tileEnabledToggle != null) tileEnabledToggle.IsOn = tileEnabled;
+            if (tileSlider != null) tileSlider.IsEnabled = tileEnabled;
+            var pinTileButton = this.FindName("PinTileButton") as Button;
+            if (pinTileButton != null) pinTileButton.IsEnabled = tileEnabled;
+
             // load scheduling settings
             try
             {
@@ -176,6 +190,130 @@ namespace CX_Drop
             }
             catch { }
         }
+
+        private void TileEnabled_Toggled(object sender, RoutedEventArgs e)
+        {
+            var toggle = sender as ToggleSwitch;
+            if (toggle == null) return;
+            bool enabled = toggle.IsOn;
+
+            var tileSlider = this.FindName("TileSpeedSlider") as Slider;
+            if (tileSlider != null) tileSlider.IsEnabled = enabled;
+
+            // Save setting immediately
+            var local = ApplicationData.Current.LocalSettings;
+            local.Values["TileEnabled"] = enabled.ToString();
+
+            // Apply immediately to MainPage
+            try
+            {
+                if (Window.Current.Content is Frame frame && frame.Content != null)
+                {
+                    var target = frame.Content;
+                    if (!enabled)
+                    {
+                        // Disable: clear tile content immediately
+                        var clearMethod = target.GetType().GetMethod("ClearTileContent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                        clearMethod?.Invoke(target, null);
+                    }
+                    else
+                    {
+                        // Enable: trigger tile update immediately
+                        var updateMethod = target.GetType().GetMethod("ScheduleTileUpdate", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                        updateMethod?.Invoke(target, null);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private async Task LoadTempFolderPathAsync()
+        {
+            var pathBox = this.FindName("TempFolderPathBox") as TextBox;
+            if (pathBox == null)
+                return;
+
+            try
+            {
+                pathBox.Text = (await FileHelper.GetTempFolderAsync()).Path;
+            }
+            catch
+            {
+                pathBox.Text = "无法访问当前临时文件夹";
+            }
+        }
+
+        private void LoadApplicationInfo()
+        {
+            var versionText = this.FindName("AppVersionText") as TextBlock;
+            var systemInfoText = this.FindName("SystemInfoText") as TextBlock;
+            var version = Package.Current.Id.Version;
+
+            if (versionText != null)
+                versionText.Text = $"客户端版本：{version.Major}.{version.Minor}.{version.Build}.{version.Revision}";
+
+            if (systemInfoText != null)
+            {
+                var deviceFamily = AnalyticsInfo.VersionInfo.DeviceFamily;
+                var deviceFamilyVersion = AnalyticsInfo.VersionInfo.DeviceFamilyVersion;
+                ulong versionNumber;
+                if (ulong.TryParse(deviceFamilyVersion, out versionNumber))
+                {
+                    var major = (versionNumber >> 48) & 0xFFFF;
+                    var minor = (versionNumber >> 32) & 0xFFFF;
+                    var build = (versionNumber >> 16) & 0xFFFF;
+                    var revision = versionNumber & 0xFFFF;
+                    systemInfoText.Text = $"系统信息：{deviceFamily} {major}.{minor}.{build}.{revision}，应用架构：{Package.Current.Id.Architecture}";
+                }
+                else
+                {
+                    systemInfoText.Text = $"系统信息：{deviceFamily}，应用架构：{Package.Current.Id.Architecture}";
+                }
+            }
+        }
+
+        private async void SelectTempFolder_Click(object sender, RoutedEventArgs e)
+        {
+            var picker = new FolderPicker();
+            picker.FileTypeFilter.Add("*");
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder == null)
+                return;
+
+            try
+            {
+                await FileHelper.SetTempFolderAsync(folder);
+                await LoadTempFolderPathAsync();
+            }
+            catch (Exception ex)
+            {
+                await new ContentDialog
+                {
+                    Title = "无法更改临时文件路径",
+                    Content = ex.Message,
+                    CloseButtonText = "确定"
+                }.ShowAsync();
+            }
+        }
+
+        private async void RestoreDefaultTempFolder_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                await FileHelper.RestoreDefaultTempFolderAsync();
+                await LoadTempFolderPathAsync();
+            }
+            catch (Exception ex)
+            {
+                await new ContentDialog
+                {
+                    Title = "无法恢复默认临时文件路径",
+                    Content = ex.Message,
+                    CloseButtonText = "确定"
+                }.ShowAsync();
+            }
+        }
+
         private void Save_Click(object sender, RoutedEventArgs e)
         {
             var local = ApplicationData.Current.LocalSettings;
@@ -211,6 +349,9 @@ namespace CX_Drop
                 case 2: pct = 120; break; // fast
             }
             local.Values["TileFreqPct"] = pct.ToString();
+
+            var tileEnabledToggle = this.FindName("TileEnabledToggle") as ToggleSwitch;
+            if (tileEnabledToggle != null) local.Values["TileEnabled"] = tileEnabledToggle.IsOn.ToString();
 
             // save scheduling settings
             try
@@ -293,7 +434,11 @@ namespace CX_Drop
             if (ipModeCombo != null) ipModeCombo.SelectedIndex = 0;
             var adapterCombo = this.FindName("AdapterTypeCombo") as ComboBox;
             if (adapterCombo != null && adapterCombo.Items.Count > 0) adapterCombo.SelectedIndex = 0;
-            if (tileSlider != null) tileSlider.Value = DefaultTileSpeed;
+            if (tileSlider != null) { tileSlider.Value = DefaultTileSpeed; tileSlider.IsEnabled = DefaultTileEnabled; }
+            var tileEnabledToggle = this.FindName("TileEnabledToggle") as ToggleSwitch;
+            if (tileEnabledToggle != null) tileEnabledToggle.IsOn = DefaultTileEnabled;
+            var pinTileButton = this.FindName("PinTileButton") as Button;
+            if (pinTileButton != null) pinTileButton.IsEnabled = DefaultTileEnabled;
 
             if (autoSchedToggle != null) autoSchedToggle.IsOn = DefaultAutoSchedule;
             if (startPicker != null) startPicker.Time = new TimeSpan(DefaultStartTime.Hours, DefaultStartTime.Minutes, 0);
@@ -310,6 +455,7 @@ namespace CX_Drop
             local.Values["AdapterType"] = DefaultAdapterType;
             local.Values["TileSpeed"] = DefaultTileSpeed.ToString();
             local.Values["TileFreqPct"] = "120"; // fast
+            local.Values["TileEnabled"] = DefaultTileEnabled.ToString();
 
             local.Values["AutoSchedule"] = DefaultAutoSchedule.ToString();
             local.Values["AutoScheduleStart"] = DefaultStartTime.ToString();
@@ -317,6 +463,13 @@ namespace CX_Drop
             local.Values["AutoStopEnabled"] = DefaultAutoStop.ToString();
             local.Values["AutoStopValue"] = DefaultAutoStopValue.ToString();
             local.Values["AutoStopUnit"] = DefaultAutoStopUnit;
+
+            try
+            {
+                await FileHelper.RestoreDefaultTempFolderAsync();
+                await LoadTempFolderPathAsync();
+            }
+            catch { }
 
             // apply immediately if MainPage is active via reflection
             try
@@ -332,36 +485,6 @@ namespace CX_Drop
                 }
             }
             catch { }
-        }
-
-        private async void PinTile_Click(object sender, RoutedEventArgs e)
-        {
-            // create a simple secondary tile which launches the app with argument to auto-start server
-            var tileId = "CXDropSecondaryTile";
-            if (SecondaryTile.Exists(tileId))
-            {
-                var dialog = new ContentDialog { Title = "��ʾ", Content = "�Ѵ��ڴ˶�̬����", CloseButtonText = "ȷ��" };
-                await dialog.ShowAsync();
-                return;
-            }
-
-            // arguments passed to app when tile is invoked; use a custom flag we handle in App.OnLaunched
-            var arguments = "action=launchAndStartServer";
-
-            // display name and visual assets
-            var displayName = "CX Drop";
-            var square150x150Logo = new Uri("ms-appx:///Assets/Square150x150Logo.png");
-            var tile = new SecondaryTile(tileId, displayName, arguments, square150x150Logo, TileSize.Square150x150);
-
-            // set additional logos for wide/large
-            try { tile.VisualElements.Wide310x150Logo = new Uri("ms-appx:///Assets/Wide310x150Logo.png"); } catch { }
-            try { tile.VisualElements.Square310x310Logo = new Uri("ms-appx:///Assets/LargeTile.png"); } catch { }
-            try { tile.VisualElements.Square71x71Logo = new Uri("ms-appx:///Assets/SmallTile.png"); } catch { }
-            tile.VisualElements.ShowNameOnSquare150x150Logo = true;
-
-            bool isPinned = await tile.RequestCreateAsync();
-            var resultDialog = new ContentDialog { Title = "�������", Content = isPinned ? "�ѽ���̬�����̶�����ʼ��Ļ" : "δ�̶ܹ���̬����", CloseButtonText = "ȷ��" };
-            await resultDialog.ShowAsync();
         }
     }
 }

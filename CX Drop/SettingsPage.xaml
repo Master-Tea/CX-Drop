@@ -41,9 +41,22 @@
                     <ComboBoxItem Content="自动" Tag="Auto"/>
                 </ComboBox>
             </Grid>
+            <TextBlock Text="临时文件路径" Margin="0,20,0,6" FontWeight="SemiBold"/>
+            <TextBlock Text="当前路径"/>
+            <TextBox x:Name="TempFolderPathBox" IsReadOnly="True" TextWrapping="Wrap" HorizontalAlignment="Stretch" Margin="0,6,0,0"/>
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <Button Content="选择文件夹" Click="SelectTempFolder_Click"/>
+                <Button Content="恢复默认路径" Click="RestoreDefaultTempFolder_Click" Margin="8,0,0,0"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,12,0,0">
+                <TextBlock Text="启用动态磁贴" VerticalAlignment="Center" Width="180"/>
+                <ToggleSwitch x:Name="TileEnabledToggle" Toggled="TileEnabled_Toggled"/>
+            </StackPanel>
             <TextBlock Text="磁贴更新速度" Margin="0,12,0,0"/>
-            <StackPanel Orientation="Vertical">
-                <Slider x:Name="TileSpeedSlider" Width="300" Minimum="0" Maximum="2" TickFrequency="1" Value="2"/>
+            <StackPanel x:Name="TileSpeedPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="慢" VerticalAlignment="Center" Width="30"/>
+                <Slider x:Name="TileSpeedSlider" Width="240" Minimum="0" Maximum="2" TickFrequency="1" Value="2"/>
+                <TextBlock Text="快" VerticalAlignment="Center" Width="30"/>
             </StackPanel>
 
             <!-- New scheduling UI -->
@@ -78,11 +91,8 @@
                 <Button Content="恢复默认值" Click="RestoreDefaults_Click" Width="120"/>
             </StackPanel>
 
-            <StackPanel Orientation="Horizontal" Margin="0,24,0,0">
-                <Button Content="固定动态磁贴到桌面" Click="PinTile_Click" Width="220"/>
-            </StackPanel>
-
-            <TextBlock Text="客户端版本：1.5.1" Margin="0,24,0,24" Foreground="Gray"/>
+            <TextBlock x:Name="AppVersionText" Margin="0,24,0,0" Foreground="Gray"/>
+            <TextBlock x:Name="SystemInfoText" Margin="0,6,0,24" Foreground="Gray" TextWrapping="Wrap"/>
             <TextBlock Text="© 2026 CX-Work 保留所有权利。" Foreground="Gray"/>
             <TextBlock Text="由茶香（Master Tea）开发打包发布" Foreground="Gray"/>
         </StackPanel>
