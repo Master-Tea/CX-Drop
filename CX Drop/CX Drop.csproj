@@ -130,6 +130,7 @@
       <DependentUpon>App.xaml</DependentUpon>
     </Compile>
     <Compile Include="Helpers\FileHelper.cs" />
+    <Compile Include="Helpers\LegacyDialog.cs" />
     <Compile Include="Http\MultipartFile.cs" />
     <Compile Include="Http\MultipartFormDataParser.cs" />
     <Compile Include="Http\SimpleHttpServer.cs" />

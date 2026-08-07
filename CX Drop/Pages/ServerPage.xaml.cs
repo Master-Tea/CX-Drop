@@ -15,6 +15,7 @@ using System.Collections.Generic;
 using Windows.UI;
 using Windows.ApplicationModel;
 using CX_Drop.Http;
+using CX_Drop.Helpers;
 using System.Net;
 using System.Text;
 using Windows.Storage.Streams;
@@ -63,9 +64,9 @@ namespace CX_Drop.Pages
 
             if (_rootFolder == null)
             {
-                var dlg = new ContentDialog { Title = "��ѡ������Ŀ¼", Content = "�״�ʹ������ѡ������Ŀ¼", PrimaryButtonText = "ѡ��", CloseButtonText = "ȡ��" };
+                var dlg = new LegacyDialog { Title = "��ѡ������Ŀ¼", Content = "�״�ʹ������ѡ������Ŀ¼", PrimaryButtonText = "ѡ��", CloseButtonText = "ȡ��" };
                 var res = await dlg.ShowAsync();
-                if (res == ContentDialogResult.Primary)
+                if (res == LegacyDialogResult.Primary)
                 {
                     var picker = new FolderPicker();
                     picker.FileTypeFilter.Add("*");
@@ -188,7 +189,7 @@ namespace CX_Drop.Pages
                     }
                     else
                     {
-                        var dlg = new ContentDialog { Title = "����", Content = "�޷������ļ������������ܶ˿ڱ�ռ�á�", CloseButtonText = "ȷ��" };
+                        var dlg = new LegacyDialog { Title = "����", Content = "�޷������ļ������������ܶ˿ڱ�ռ�á�", CloseButtonText = "ȷ��" };
                         await dlg.ShowAsync();
                     }
                 }
@@ -270,9 +271,9 @@ namespace CX_Drop.Pages
         private async Task RenameItemAsync(ServerPageFileItem item)
         {
             var input = new TextBox { Text = item.Name };
-            var dlg = new ContentDialog { Title = "������", Content = input, PrimaryButtonText = "ȷ��", CloseButtonText = "ȡ��" };
+            var dlg = new LegacyDialog { Title = "������", Content = input, PrimaryButtonText = "ȷ��", CloseButtonText = "ȡ��" };
             var res = await dlg.ShowAsync();
-            if (res != ContentDialogResult.Primary) return;
+            if (res != LegacyDialogResult.Primary) return;
             try
             {
                 if (item.IsFolder)
@@ -292,9 +293,9 @@ namespace CX_Drop.Pages
 
         private async Task DeleteItemAsync(ServerPageFileItem item)
         {
-            var dlg = new ContentDialog { Title = "ɾ��", Content = $"ȷ��Ҫɾ�� {item.Name} ��", PrimaryButtonText = "ɾ��", CloseButtonText = "ȡ��" };
+            var dlg = new LegacyDialog { Title = "ɾ��", Content = $"ȷ��Ҫɾ�� {item.Name} ��", PrimaryButtonText = "ɾ��", CloseButtonText = "ȡ��" };
             var res = await dlg.ShowAsync();
-            if (res != ContentDialogResult.Primary) return;
+            if (res != LegacyDialogResult.Primary) return;
             try
             {
                 if (item.IsFolder)
@@ -319,7 +320,7 @@ namespace CX_Drop.Pages
             sb.AppendLine("·��: " + item.FullPath);
             sb.AppendLine("�޸�ʱ��: " + item.Modified);
             sb.AppendLine("����: " + (item.IsFolder ? "�ļ���" : "�ļ�"));
-            var dlg = new ContentDialog { Title = "����", Content = new ScrollViewer { Content = new TextBlock { Text = sb.ToString(), TextWrapping = TextWrapping.Wrap } }, CloseButtonText = "ȷ��" };
+            var dlg = new LegacyDialog { Title = "����", Content = new ScrollViewer { Content = new TextBlock { Text = sb.ToString(), TextWrapping = TextWrapping.Wrap } }, CloseButtonText = "ȷ��" };
             await dlg.ShowAsync();
         }
 
@@ -350,9 +351,9 @@ namespace CX_Drop.Pages
         private async void NewFolderBtn_Click(object sender, RoutedEventArgs e)
         {
             var input = new TextBox { Text = "�½��ļ���" };
-            var dlg = new ContentDialog { Title = "�½��ļ���", Content = input, PrimaryButtonText = "����", CloseButtonText = "ȡ��" };
+            var dlg = new LegacyDialog { Title = "�½��ļ���", Content = input, PrimaryButtonText = "����", CloseButtonText = "ȡ��" };
             var res = await dlg.ShowAsync();
-            if (res == ContentDialogResult.Primary)
+            if (res == LegacyDialogResult.Primary)
             {
                 try
                 {

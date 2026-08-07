@@ -287,7 +287,7 @@ namespace CX_Drop
             }
             catch (Exception ex)
             {
-                await new ContentDialog
+                await new LegacyDialog
                 {
                     Title = "无法更改临时文件路径",
                     Content = ex.Message,
@@ -305,7 +305,7 @@ namespace CX_Drop
             }
             catch (Exception ex)
             {
-                await new ContentDialog
+                await new LegacyDialog
                 {
                     Title = "无法恢复默认临时文件路径",
                     Content = ex.Message,
@@ -406,7 +406,7 @@ namespace CX_Drop
 
         private async void RestoreDefaults_Click(object sender, RoutedEventArgs e)
         {
-            var confirmDialog = new ContentDialog
+            var confirmDialog = new LegacyDialog
             {
                 Title = "确认恢复默认值",
                 Content = "确定要恢复所有设置为默认值吗？此操作将覆盖当前设置。",
@@ -414,7 +414,7 @@ namespace CX_Drop
                 CloseButtonText = "取消"
             };
             var result = await confirmDialog.ShowAsync();
-            if (result != ContentDialogResult.Primary)
+            if (result != LegacyDialogResult.Primary)
                 return;
 
             // set UI to defaults

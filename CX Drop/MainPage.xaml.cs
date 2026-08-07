@@ -282,7 +282,7 @@ namespace CX_Drop
                     }
                     if (!ok)
                     {
-                        var dlg = new ContentDialog { Title = "错误", Content = $"无法监听端口 {_port}，可能被占用，请尝试清除后台并重启应用程序后再试。", CloseButtonText = "确定" };
+                        var dlg = new LegacyDialog { Title = "错误", Content = $"无法监听端口 {_port}，可能被占用，请尝试清除后台并重启应用程序后再试。", CloseButtonText = "确定" };
                         await dlg.ShowAsync();
                     }
                     await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => StartStopBtn.IsEnabled = true);
@@ -1034,7 +1034,7 @@ namespace CX_Drop
                     var ok = await _server.StartAsync();
                     if (!ok)
                     {
-                        var dlg = new ContentDialog { Title = "错误", Content = $"无法监听端口 {_port}，可能被占用，请尝试清除后台并重启应用程序后再试。", CloseButtonText = "确定" };
+                        var dlg = new LegacyDialog { Title = "错误", Content = $"无法监听端口 {_port}，可能被占用，请尝试清除后台并重启应用程序后再试。", CloseButtonText = "确定" };
                         await dlg.ShowAsync();
                     }
                 }
@@ -1058,7 +1058,7 @@ namespace CX_Drop
 
         private async void ClearTempBtn_Click(object sender, RoutedEventArgs e)
         {
-            var dialog = new ContentDialog()
+            var dialog = new LegacyDialog()
             {
                 Title = "确认清空临时文件",
                 Content = "此操作将删除所有临时文件，且无法恢复。确定要继续吗？",
@@ -1066,7 +1066,7 @@ namespace CX_Drop
                 CloseButtonText = "取消"
             };
             var result = await dialog.ShowAsync();
-            if (result == ContentDialogResult.Primary)
+            if (result == LegacyDialogResult.Primary)
             {
                 await FileHelper.ClearTempFolderAsync();
                 _fileList.Clear();
@@ -1128,7 +1128,7 @@ namespace CX_Drop
         {
             if (_server != null && _server.IsRunning)
             {
-                var dlg = new ContentDialog
+                var dlg = new LegacyDialog
                 {
                     Title = "提示",
                     Content = "请先关闭服务器，再启动设置页面。",
@@ -1347,7 +1347,7 @@ namespace CX_Drop
             var url = ServerUrlText.Text?.Trim();
             if (string.IsNullOrEmpty(url))
             {
-                var d = new ContentDialog { Title = "复制IP地址", Content = "请先运行服务器。", CloseButtonText = "确定" };
+                var d = new LegacyDialog { Title = "复制IP地址", Content = "请先运行服务器。", CloseButtonText = "确定" };
                 await d.ShowAsync();
                 return;
             }
@@ -1363,7 +1363,7 @@ namespace CX_Drop
                 var url = ServerUrlText.Text?.Trim();
                 if (string.IsNullOrEmpty(url))
                 {
-                    var d = new ContentDialog { Title = "IP地址二维码 提示", Content = "请先运行服务器。", CloseButtonText = "确定" };
+                    var d = new LegacyDialog { Title = "IP地址二维码 提示", Content = "请先运行服务器。", CloseButtonText = "确定" };
                     await d.ShowAsync();
                     return;
                 }
@@ -1412,10 +1412,10 @@ namespace CX_Drop
                     sb.AppendLine();
                     sb.AppendLine("提示：请确认已安装 ZXing.Net.Mobile 及其依赖的 ZXing.Core/zxing.portable。推荐安装 zxing.portable 或 ZXing.Net 的核心包与 ZXing.Net.Mobile 一起使用。");
 
-                    var dlg = new ContentDialog { Title = "ZXing 类型查找诊断", Content = new ScrollViewer { Content = new TextBlock { Text = sb.ToString(), TextWrapping = TextWrapping.Wrap }, Height = 300, Width = 600 }, CloseButtonText = "确定" };
+                    var dlg = new LegacyDialog { Title = "ZXing 类型查找诊断", Content = new ScrollViewer { Content = new TextBlock { Text = sb.ToString(), TextWrapping = TextWrapping.Wrap }, Height = 300, Width = 600 }, CloseButtonText = "确定" };
                     await dlg.ShowAsync();
 
-                    var d = new ContentDialog { Title = "错误", Content = "未能找到 ZXing 的二维码编码器类型。请查看诊断信息以确认安装的程序集。", CloseButtonText = "确定" };
+                    var d = new LegacyDialog { Title = "错误", Content = "未能找到 ZXing 的二维码编码器类型。请查看诊断信息以确认安装的程序集。", CloseButtonText = "确定" };
                     await d.ShowAsync();
                     return;
                 }
@@ -1427,7 +1427,7 @@ namespace CX_Drop
                 MethodInfo encodeMethod = qrWriterType.GetMethods().FirstOrDefault(m => m.Name.Equals("encode", StringComparison.OrdinalIgnoreCase) && m.GetParameters().Length == 4);
                 if (encodeMethod == null)
                 {
-                    var d = new ContentDialog { Title = "错误", Content = "QR encoder encode 方法未找到。", CloseButtonText = "确定" };
+                    var d = new LegacyDialog { Title = "错误", Content = "QR encoder encode 方法未找到。", CloseButtonText = "确定" };
                     await d.ShowAsync();
                     return;
                 }
@@ -1440,14 +1440,14 @@ namespace CX_Drop
                 catch (TargetInvocationException tie)
                 {
                     var inner = tie.InnerException?.ToString() ?? tie.ToString();
-                    var d = new ContentDialog { Title = "错误", Content = "生成二维码时抛出异常：" + inner, CloseButtonText = "确定" };
+                    var d = new LegacyDialog { Title = "错误", Content = "生成二维码时抛出异常：" + inner, CloseButtonText = "确定" };
                     await d.ShowAsync();
                     return;
                 }
 
                 if (matrixObj == null)
                 {
-                    var d = new ContentDialog { Title = "错误", Content = "生成二维码失败（BitMatrix 为空）。", CloseButtonText = "确定" };
+                    var d = new LegacyDialog { Title = "错误", Content = "生成二维码失败（BitMatrix 为空）。", CloseButtonText = "确定" };
                     await d.ShowAsync();
                     return;
                 }
@@ -1462,7 +1462,7 @@ namespace CX_Drop
                                     ?? matrixType.GetMethods().FirstOrDefault(m => m.ReturnType == typeof(bool) && m.GetParameters().Length == 2);
                 if (getMethod == null)
                 {
-                    var d = new ContentDialog { Title = "错误", Content = "无法读取 BitMatrix 内容（未找到索引器/方法）。", CloseButtonText = "确定" };
+                    var d = new LegacyDialog { Title = "错误", Content = "无法读取 BitMatrix 内容（未找到索引器/方法）。", CloseButtonText = "确定" };
                     await d.ShowAsync();
                     return;
                 }
@@ -1493,12 +1493,12 @@ namespace CX_Drop
                 }
 
                 var image = new Image { Source = wb, Width = size, Height = size };
-                var dialog = new ContentDialog { Title = "IP 地址二维码", Content = image, PrimaryButtonText = "确定" };
+                var dialog = new LegacyDialog { Title = "IP 地址二维码", Content = image, PrimaryButtonText = "确定" };
                 await dialog.ShowAsync();
             }
             catch (Exception ex)
             {
-                var d = new ContentDialog { Title = "错误", Content = ex.ToString(), CloseButtonText = "确定" };
+                var d = new LegacyDialog { Title = "错误", Content = ex.ToString(), CloseButtonText = "确定" };
                 await d.ShowAsync();
             }
         }
@@ -1711,7 +1711,7 @@ namespace CX_Drop
             {
                 if (item == null) return;
 
-                var dlg = new ContentDialog
+                var dlg = new LegacyDialog
                 {
                     Title = "确认删除",
                     Content = $"确定要删除文件 '{item.FileName}' 吗？此操作将从临时文件夹中删除该文件。",
@@ -1719,7 +1719,7 @@ namespace CX_Drop
                     CloseButtonText = "取消"
                 };
                 var res = await dlg.ShowAsync();
-                if (res != ContentDialogResult.Primary) return;
+                if (res != LegacyDialogResult.Primary) return;
 
                 // remove from collection if present
                 try
