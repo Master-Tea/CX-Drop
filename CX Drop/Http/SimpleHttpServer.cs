@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -156,6 +157,15 @@ namespace CX_Drop.Http
                      var url = requestLine.Length > 1 ? requestLine[1] : "/";
                     // strip query string if present
                     var urlPath = url.Split(new[] { '?', '#' })[0];
+                    var query = string.Empty;
+                    var queryIndex = url.IndexOf('?');
+                    if (queryIndex >= 0)
+                    {
+                        query = url.Substring(queryIndex + 1);
+                        var fragmentIndex = query.IndexOf('#');
+                        if (fragmentIndex >= 0) query = query.Substring(0, fragmentIndex);
+                    }
+                    var qs = ParseQueryString(query);
                      var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                      for (int i = 1; i < lines.Length; i++)
                      {
@@ -168,40 +178,29 @@ namespace CX_Drop.Http
                          }
                      }
 
-                     // Determine if there's a body to read
+                     // Determine the request body length. The body itself is streamed by the
+                     // route handlers so large uploads never have to be buffered in memory.
                      ulong contentLength = 0;
                      if (headers.ContainsKey("Content-Length")) ulong.TryParse(headers["Content-Length"], out contentLength);
 
-                    byte[] bodyBuffer = new byte[0];
-                    if (contentLength > 0)
-                    {
-                        var body = new List<byte>();
-                        // If we already read bytes after headers when accumulating, include them
-                        if (headerEndIndex >= 0 && headerBytesAll.Length > headerEndIndex + 4)
-                        {
-                            var prefix = headerBytesAll.Skip(headerEndIndex + 4).ToArray();
-                            body.AddRange(prefix);
-                        }
-                        // remaining bytes to read
-                        long remaining = (long)contentLength - body.Count;
-                        while (remaining > 0)
-                        {
-                            var toLoad = (uint)Math.Min(8192, remaining);
-                            var load = await reader.LoadAsync(toLoad);
-                            if (load == 0) break;
-                            var chunk = new byte[load];
-                            reader.ReadBytes(chunk);
-                            body.AddRange(chunk);
-                            remaining -= load;
-                        }
-                        bodyBuffer = body.ToArray();
-                    }
+                     // Bytes that were already read past the header terminator while looking for CRLFCRLF.
+                     byte[] bodyPrefix = new byte[0];
+                     if (headerEndIndex >= 0 && headerBytesAll.Length > headerEndIndex + 4)
+                     {
+                         bodyPrefix = headerBytesAll.Skip(headerEndIndex + 4).ToArray();
+                     }
 
                      // Handle routes
                      if (method == "GET" && (urlPath == "/" || urlPath == "/index.html"))
                     {
                         var html = GetWebPageHtml();
-                        await WriteStringResponseAsync(output, html, "200 OK", "text/html; charset=utf-8");
+                        var noCache = new Dictionary<string, string>
+                        {
+                            { "Cache-Control", "no-cache, no-store, must-revalidate" },
+                            { "Pragma", "no-cache" },
+                            { "Expires", "0" }
+                        };
+                        await WriteStringResponseAsync(output, html, "200 OK", "text/html; charset=utf-8", noCache);
                     }
                     else if (method == "GET" && urlPath.StartsWith("/files/"))
                     {
@@ -214,8 +213,12 @@ namespace CX_Drop.Http
                                 var storageFile = await StorageFile.GetFileFromPathAsync(file.FilePath);
                                 using (var stream = await storageFile.OpenStreamForReadAsync())
                                 {
-                                    var contentType = "application/octet-stream";
+                                    var contentType = GetContentType(storageFile.Name);
                                     try { contentType = storageFile.ContentType; } catch { }
+                                    var ext = Path.GetExtension(storageFile.Name).ToLowerInvariant();
+                                    if (ext == ".webp") contentType = "image/webp";
+                                    else if (ext == ".heic") contentType = "image/heic";
+                                    else if (ext == ".heif") contentType = "image/heif";
                                     var isImage = (contentType ?? "").StartsWith("image/");
                                     await WriteBinaryResponseAsync(output, stream, contentType ?? "application/octet-stream", storageFile.Name, inline: isImage);
                                 }
@@ -265,7 +268,7 @@ namespace CX_Drop.Http
                             {
                                 var f = FileList[i];
                                 var iconName = await DetermineIconNameForFileAsync(f);
-                                var iconPath = string.IsNullOrEmpty(iconName) ? string.Empty : "/icons/" + iconName.Replace('\\','/');
+                                var iconPath = string.IsNullOrEmpty(iconName) ? string.Empty : "/icons/" + Uri.EscapeDataString(iconName.Replace('\\','/'));
                                 sbj.Append('{');
                                 sbj.AppendFormat("\"FileName\":\"{0}\",", JsonEscape(f.FileName));
                                 sbj.AppendFormat("\"FileSize\":{0},", f.FileSize);
@@ -284,47 +287,34 @@ namespace CX_Drop.Http
                         };
                         await WriteStringResponseAsync(output, sbj.ToString(), "200 OK", "application/json; charset=utf-8", extra);
                     }
+                    else if (method == "GET" && urlPath == "/zip")
+                    {
+                        await HandleZipDownloadAsync(output, qs);
+                    }
+                    else if (method == "GET" && urlPath == "/upload/status")
+                    {
+                        await HandleUploadStatusAsync(output, qs);
+                    }
+                    else if (method == "POST" && urlPath == "/upload/reset")
+                    {
+                        await HandleUploadResetAsync(output, qs);
+                    }
                     else if (method == "POST" && urlPath == "/upload")
                     {
-                        if (headers.TryGetValue("Content-Type", out string ct) && ct.Contains("multipart/form-data"))
+                        var uploadContentType = headers.ContainsKey("Content-Type") ? headers["Content-Type"] : string.Empty;
+                        if (uploadContentType.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase))
                         {
-                            var boundaryIdx = ct.IndexOf("boundary=");
-                            if (boundaryIdx >= 0)
-                            {
-                                var boundary = "--" + ct.Substring(boundaryIdx + "boundary=".Length).Trim();
-                                var files = ParseMultipart(bodyBuffer, boundary);
-                                foreach (var mf in files)
-                                {
-                                    var folder = await FileHelper.GetTempFolderAsync();
-                                    var storageFile = await folder.CreateFileAsync(mf.FileName, CreationCollisionOption.GenerateUniqueName);
-                                    using (var fs = await storageFile.OpenStreamForWriteAsync())
-                                    {
-                                        await fs.WriteAsync(mf.Data, 0, mf.Data.Length);
-                                    }
-                                    var fileItem = new FileItem
-                                    {
-                                        FileName = storageFile.Name,
-                                        FileSize = (long)(await storageFile.GetBasicPropertiesAsync()).Size,
-                                        UploadTime = DateTimeOffset.Now,
-                                        FilePath = storageFile.Path,
-                                        IsImage = storageFile.FileType.ToLower().Contains(".jpg") || storageFile.FileType.ToLower().Contains(".png") || storageFile.FileType.ToLower().Contains(".jpeg") || storageFile.FileType.ToLower().Contains(".gif")
-                                    };
-                                    var dispatcher = CoreApplication.MainView.CoreWindow.Dispatcher;
-                                    await dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
-                                    {
-                                        FileList?.Add(fileItem);
-                                    });
-                                }
-                                await WriteRedirectAsync(output, "/");
-                            }
-                            else
-                            {
-                                await WriteStringResponseAsync(output, "Bad Request", "400 Bad Request", "text/plain");
-                            }
+                            // The web page streams raw files now; stale multipart clients are rejected
+                            // instead of buffering the whole request body in memory.
+                            await WriteStringResponseAsync(output, "{\"ok\":false,\"error\":\"multipart_not_supported\"}", "400 Bad Request", "application/json; charset=utf-8");
+                        }
+                        else if (GetUploadId(qs) != null)
+                        {
+                            await HandleUploadChunkAsync(output, reader, bodyPrefix, contentLength, qs);
                         }
                         else
                         {
-                            await WriteStringResponseAsync(output, "Bad Request", "400 Bad Request", "text/plain");
+                            await HandleUploadStreamAsync(output, reader, bodyPrefix, contentLength, qs);
                         }
                     }
                     else
@@ -378,11 +368,11 @@ namespace CX_Drop.Http
             var headerBytes = Encoding.UTF8.GetBytes(resp.ToString());
             await output.WriteAsync(headerBytes.AsBuffer());
             stream.Position = 0;
-            var buffer = new byte[8192];
+            var buffer = new byte[64 * 1024];
             int read;
             while ((read = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
             {
-                await output.WriteAsync(buffer.Take(read).ToArray().AsBuffer());
+                await output.WriteAsync(buffer.AsBuffer(0, read));
             }
             await output.FlushAsync();
         }
@@ -403,6 +393,31 @@ namespace CX_Drop.Http
         {
             if (string.IsNullOrEmpty(s)) return string.Empty;
             return s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
+        }
+
+        private static bool IsImageFile(string fileName)
+        {
+            var ext = Path.GetExtension(fileName ?? string.Empty);
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".heic", ".heif"
+            }.Contains(ext);
+        }
+
+        private static string GetContentType(string fileName)
+        {
+            switch (Path.GetExtension(fileName ?? string.Empty).ToLowerInvariant())
+            {
+                case ".jpg":
+                case ".jpeg": return "image/jpeg";
+                case ".png": return "image/png";
+                case ".gif": return "image/gif";
+                case ".bmp": return "image/bmp";
+                case ".webp": return "image/webp";
+                case ".heic": return "image/heic";
+                case ".heif": return "image/heif";
+                default: return "application/octet-stream";
+            }
         }
 
         private async Task EnsureIconFilesLoadedAsync()
@@ -451,6 +466,10 @@ namespace CX_Drop.Http
                 { ".png", new[]{"image","png","photo","picture"} },
                 { ".gif", new[]{"image","gif","photo","picture"} },
                 { ".bmp", new[]{"image","bmp","photo","picture"} },
+                { ".webp", new[]{"image","webp","photo","picture"} },
+                { ".heic", new[]{"image","heic","photo","picture"} },
+                { ".heif", new[]{"image","heif","photo","picture"} },
+                { ".crf", new[]{"CRF ICON","crf"} },
                 { ".mp4", new[]{"video","mp4","movie"} },
                 { ".mkv", new[]{"video","mkv","movie"} },
                 { ".avi", new[]{"video","avi","movie"} },
@@ -485,47 +504,423 @@ namespace CX_Drop.Http
             return any?.Name;
         }
 
-        private List<MultipartFile> ParseMultipart(byte[] body, string boundary)
+        // Streams the raw request body directly to a file on disk. Memory usage stays
+        // constant regardless of file size, so multi-GB uploads no longer exhaust RAM.
+        private async Task HandleUploadStreamAsync(IOutputStream output, DataReader reader, byte[] bodyPrefix, ulong contentLength, Dictionary<string, List<string>> qs)
         {
-            var list = new List<MultipartFile>();
-            var sep = Encoding.UTF8.GetBytes(boundary);
-            int idx = 0;
-            while (idx < body.Length)
+            StorageFile storageFile = null;
+            try
             {
-                var bIndex = IndexOf(body, sep, idx);
-                if (bIndex == -1) break;
-                idx = bIndex + sep.Length + 2; // skip \r\n
-                var headerEnd = IndexOf(body, Encoding.UTF8.GetBytes("\r\n\r\n"), idx);
-                if (headerEnd == -1) break;
-                var headerBytes = body.Skip(idx).Take(headerEnd - idx).ToArray();
-                var headerStr = Encoding.UTF8.GetString(headerBytes);
-                string fileName = null;
-                foreach (var line in headerStr.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries))
+                if (contentLength == 0)
                 {
-                    if (line.StartsWith("Content-Disposition", StringComparison.OrdinalIgnoreCase))
+                    await WriteStringResponseAsync(output, "{\"ok\":false,\"error\":\"empty_body\"}", "400 Bad Request", "application/json; charset=utf-8");
+                    return;
+                }
+                var sizeLimit = GetSizeLimitBytes();
+                if (sizeLimit > 0 && contentLength > (ulong)sizeLimit)
+                {
+                    await WriteStringResponseAsync(output, "{\"ok\":false,\"error\":\"too_large\",\"limit\":" + sizeLimit + "}", "413 Payload Too Large", "application/json; charset=utf-8");
+                    return;
+                }
+
+                var requestedName = qs.ContainsKey("name") ? qs["name"].FirstOrDefault() : null;
+                var fileName = SanitizeFileName(requestedName);
+                var folder = await FileHelper.GetTempFolderAsync();
+                storageFile = await folder.CreateFileAsync(fileName, CreationCollisionOption.GenerateUniqueName);
+
+                ulong remaining = contentLength;
+                using (var fs = await storageFile.OpenStreamForWriteAsync())
+                {
+                    if (bodyPrefix != null && bodyPrefix.Length > 0)
                     {
-                        var fnIndex = line.IndexOf("filename=", StringComparison.OrdinalIgnoreCase);
-                        if (fnIndex >= 0)
-                        {
-                            var part = line.Substring(fnIndex + "filename=".Length).Trim();
-                            if (part.StartsWith("\"")) part = part.Trim('"');
-                            fileName = part.Trim('"');
-                        }
+                        var take = (int)Math.Min((ulong)bodyPrefix.Length, remaining);
+                        await fs.WriteAsync(bodyPrefix, 0, take);
+                        remaining -= (ulong)take;
+                    }
+
+                    while (remaining > 0)
+                    {
+                        var toLoad = (uint)Math.Min(64UL * 1024, remaining);
+                        var loaded = await reader.LoadAsync(toLoad);
+                        if (loaded == 0) break;
+                        // ReadBytes requires the buffer to match the unconsumed byte count exactly.
+                        var chunk = new byte[loaded];
+                        reader.ReadBytes(chunk);
+                        await fs.WriteAsync(chunk, 0, (int)loaded);
+                        remaining -= loaded;
+                    }
+                    await fs.FlushAsync();
+                }
+
+                if (remaining > 0)
+                {
+                    // Client disconnected before sending the whole body.
+                    try { await storageFile.DeleteAsync(); } catch { }
+                    await WriteStringResponseAsync(output, "{\"ok\":false,\"error\":\"incomplete\"}", "400 Bad Request", "application/json; charset=utf-8");
+                    return;
+                }
+
+                var fileItem = new FileItem
+                {
+                    FileName = storageFile.Name,
+                    FileSize = (long)(await storageFile.GetBasicPropertiesAsync()).Size,
+                    UploadTime = DateTimeOffset.Now,
+                    FilePath = storageFile.Path,
+                    IsImage = IsImageFile(storageFile.Name)
+                };
+                await AddFileItemSafeAsync(fileItem);
+                await WriteStringResponseAsync(output, "{\"ok\":true}", "200 OK", "application/json; charset=utf-8");
+            }
+            catch
+            {
+                try { if (storageFile != null) await storageFile.DeleteAsync(); } catch { }
+                try { await WriteStringResponseAsync(output, "{\"ok\":false}", "500 Internal Server Error", "application/json; charset=utf-8"); } catch { }
+            }
+        }
+
+        private static string SanitizeFileName(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return "uploaded.bin";
+            var trimmed = name.Trim();
+            try { trimmed = Path.GetFileName(trimmed); } catch { }
+            foreach (var c in Path.GetInvalidFileNameChars()) trimmed = trimmed.Replace(c, '_');
+            return string.IsNullOrWhiteSpace(trimmed) ? "uploaded.bin" : trimmed;
+        }
+
+        private Dictionary<string, List<string>> ParseQueryString(string q)
+        {
+            var dict = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(q)) return dict;
+            foreach (var p in q.Split('&'))
+            {
+                var idx = p.IndexOf('=');
+                if (idx < 0) continue;
+                var k = Uri.UnescapeDataString(p.Substring(0, idx));
+                var v = Uri.UnescapeDataString(p.Substring(idx + 1));
+                if (!dict.ContainsKey(k)) dict[k] = new List<string>();
+                dict[k].Add(v);
+            }
+            return dict;
+        }
+
+        private static string GetUploadId(Dictionary<string, List<string>> qs)
+        {
+            var id = qs.ContainsKey("id") ? qs["id"].FirstOrDefault() : null;
+            if (string.IsNullOrEmpty(id) || id.Length > 80) return null;
+            foreach (var c in id)
+            {
+                var isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                if (!isHex && c != '-') return null;
+            }
+            return id.ToLowerInvariant();
+        }
+
+        private static async Task<StorageFolder> GetUploadsFolderAsync()
+        {
+            var temp = await FileHelper.GetTempFolderAsync();
+            return await temp.CreateFolderAsync(".cxdrop-uploads", CreationCollisionOption.OpenIfExists);
+        }
+
+        private static async Task WriteUploadMetaAsync(StorageFolder uploadsFolder, string id, string fileName, ulong totalSize)
+        {
+            try
+            {
+                var meta = await uploadsFolder.CreateFileAsync(id + ".cxmeta", CreationCollisionOption.ReplaceExisting);
+                await FileIO.WriteTextAsync(meta, totalSize.ToString() + "\n" + SanitizeFileName(fileName));
+            }
+            catch { }
+        }
+
+        private static async Task<Tuple<string, ulong>> ReadUploadMetaAsync(StorageFolder uploadsFolder, string id)
+        {
+            try
+            {
+                var meta = await uploadsFolder.GetFileAsync(id + ".cxmeta");
+                var text = await FileIO.ReadTextAsync(meta);
+                var lines = text.Split('\n');
+                if (lines.Length >= 2)
+                {
+                    ulong size = 0;
+                    ulong.TryParse(lines[0].Trim(), out size);
+                    var name = lines[1].Trim();
+                    return Tuple.Create(name, size);
+                }
+            }
+            catch { }
+            return Tuple.Create<string, ulong>(null, 0);
+        }
+
+        private async Task AddFileItemSafeAsync(FileItem fileItem)
+        {
+            try
+            {
+                var dispatcher = CoreApplication.MainView.CoreWindow.Dispatcher;
+                await dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+                {
+                    if (FileList == null) return;
+                    if (FileList.Any(x => string.Equals(x.FilePath, fileItem.FilePath, StringComparison.OrdinalIgnoreCase))) return;
+                    FileList.Add(fileItem);
+                });
+            }
+            catch { }
+        }
+
+        // Streams a ZIP archive of the selected files (or all files when no name is given)
+        // directly to the client so memory usage stays flat regardless of the total size.
+        private async Task HandleZipDownloadAsync(IOutputStream output, Dictionary<string, List<string>> qs)
+        {
+            try
+            {
+                List<FileItem> items;
+                if (qs.ContainsKey("name") && qs["name"].Count > 0)
+                {
+                    items = new List<FileItem>();
+                    foreach (var n in qs["name"])
+                    {
+                        var match = FileList?.FirstOrDefault(f => string.Equals(f.FileName, n, StringComparison.OrdinalIgnoreCase));
+                        if (match != null) items.Add(match);
                     }
                 }
-                var dataStart = headerEnd + 4;
-                var nextBoundary = IndexOf(body, sep, dataStart);
-                if (nextBoundary == -1) break;
-                var data = body.Skip(dataStart).Take(nextBoundary - dataStart - 2).ToArray(); // strip ending \r\n
-                if (!string.IsNullOrEmpty(fileName))
+                else
                 {
-                    // sanitize file name
-                    foreach (var c in Path.GetInvalidFileNameChars()) fileName = fileName.Replace(c, '_');
-                    list.Add(new MultipartFile { FileName = fileName, Data = data });
+                    items = FileList?.ToList() ?? new List<FileItem>();
                 }
-                idx = nextBoundary;
+
+                if (items.Count == 0)
+                {
+                    await WriteStringResponseAsync(output, "{\"error\":\"no_files\"}", "404 Not Found", "application/json; charset=utf-8");
+                    return;
+                }
+
+                var zipName = "CXDrop_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".zip";
+                var header = new StringBuilder();
+                header.Append("HTTP/1.1 200 OK\r\n");
+                header.Append("Content-Type: application/zip\r\n");
+                header.AppendFormat("Content-Disposition: attachment; filename=\"{0}\"\r\n", zipName);
+                header.Append("Connection: close\r\n");
+                header.Append("\r\n");
+                await output.WriteAsync(Encoding.UTF8.GetBytes(header.ToString()).AsBuffer());
+
+                var outputStream = output.AsStreamForWrite();
+                using (var zip = new ZipArchive(outputStream, ZipArchiveMode.Create, true))
+                {
+                    foreach (var item in items)
+                    {
+                        try
+                        {
+                            var sf = await StorageFile.GetFileFromPathAsync(item.FilePath);
+                            var entry = zip.CreateEntry(item.FileName, CompressionLevel.Fastest);
+                            using (var entryStream = entry.Open())
+                            using (var fileStream = await sf.OpenStreamForReadAsync())
+                            {
+                                await fileStream.CopyToAsync(entryStream);
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                try { await outputStream.FlushAsync(); } catch { }
             }
-            return list;
+            catch { }
+        }
+
+        // Reports how many bytes of a resumable upload the server already holds.
+        private async Task HandleUploadStatusAsync(IOutputStream output, Dictionary<string, List<string>> qs)
+        {
+            try
+            {
+                var id = GetUploadId(qs);
+                if (id == null)
+                {
+                    await WriteStringResponseAsync(output, "{\"ok\":false,\"error\":\"bad_id\"}", "400 Bad Request", "application/json; charset=utf-8");
+                    return;
+                }
+                var uploadsFolder = await GetUploadsFolderAsync();
+                ulong offset = 0;
+                try
+                {
+                    var part = await uploadsFolder.GetFileAsync(id + ".cxpart");
+                    offset = (ulong)(await part.GetBasicPropertiesAsync()).Size;
+                }
+                catch { }
+                var meta = await ReadUploadMetaAsync(uploadsFolder, id);
+                var name = meta.Item1 ?? string.Empty;
+                var size = meta.Item2;
+                var json = "{\"offset\":" + offset + ",\"size\":" + size + ",\"name\":\"" + JsonEscape(name) + "\"}";
+                await WriteStringResponseAsync(output, json, "200 OK", "application/json; charset=utf-8");
+            }
+            catch { try { await WriteStringResponseAsync(output, "{\"ok\":false}", "500 Internal Server Error", "application/json; charset=utf-8"); } catch { } }
+        }
+
+        // Discards the partial data of an upload (used when the local file changed).
+        private async Task HandleUploadResetAsync(IOutputStream output, Dictionary<string, List<string>> qs)
+        {
+            try
+            {
+                var id = GetUploadId(qs);
+                if (id != null)
+                {
+                    var uploadsFolder = await GetUploadsFolderAsync();
+                    try { var part = await uploadsFolder.GetFileAsync(id + ".cxpart"); await part.DeleteAsync(); } catch { }
+                    try { var meta = await uploadsFolder.GetFileAsync(id + ".cxmeta"); await meta.DeleteAsync(); } catch { }
+                }
+                await WriteStringResponseAsync(output, "{\"ok\":true}", "200 OK", "application/json; charset=utf-8");
+            }
+            catch { try { await WriteStringResponseAsync(output, "{\"ok\":false}", "500 Internal Server Error", "application/json; charset=utf-8"); } catch { } }
+        }
+
+        // Appends one chunk to the partial file. Chunks are atomic: a truncated request is
+        // rolled back so the client can retry from the last confirmed offset.
+        private async Task HandleUploadChunkAsync(IOutputStream output, DataReader reader, byte[] bodyPrefix, ulong contentLength, Dictionary<string, List<string>> qs)
+        {
+            try
+            {
+                var id = GetUploadId(qs);
+                ulong offset = 0, totalSize = 0;
+                if (qs.ContainsKey("offset")) ulong.TryParse(qs["offset"].FirstOrDefault(), out offset);
+                if (qs.ContainsKey("size")) ulong.TryParse(qs["size"].FirstOrDefault(), out totalSize);
+                var requestedName = qs.ContainsKey("name") ? qs["name"].FirstOrDefault() : null;
+
+                var uploadsFolder = await GetUploadsFolderAsync();
+                StorageFile part = null;
+                try { part = await uploadsFolder.GetFileAsync(id + ".cxpart"); } catch { part = null; }
+                ulong current = 0;
+                if (part != null)
+                {
+                    current = (ulong)(await part.GetBasicPropertiesAsync()).Size;
+                }
+
+                if (offset != current)
+                {
+                    await WriteStringResponseAsync(output, "{\"ok\":false,\"offset\":" + current + "}", "409 Conflict", "application/json; charset=utf-8");
+                    return;
+                }
+                if (totalSize > 0 && offset + contentLength > totalSize)
+                {
+                    await WriteStringResponseAsync(output, "{\"ok\":false,\"error\":\"too_large\",\"offset\":" + current + "}", "400 Bad Request", "application/json; charset=utf-8");
+                    return;
+                }
+                var sizeLimit = GetSizeLimitBytes();
+                if (sizeLimit > 0 && (totalSize > (ulong)sizeLimit || current + contentLength > (ulong)sizeLimit))
+                {
+                    await WriteStringResponseAsync(output, "{\"ok\":false,\"error\":\"too_large\",\"limit\":" + sizeLimit + "}", "413 Payload Too Large", "application/json; charset=utf-8");
+                    return;
+                }
+
+                if (part == null)
+                {
+                    part = await uploadsFolder.CreateFileAsync(id + ".cxpart", CreationCollisionOption.OpenIfExists);
+                    await WriteUploadMetaAsync(uploadsFolder, id, requestedName, totalSize);
+                }
+
+                ulong remaining = contentLength; // bodyPrefix counts toward contentLength
+                try
+                {
+                    using (var fs = await part.OpenStreamForWriteAsync())
+                    {
+                        fs.Seek(0, SeekOrigin.End);
+                        if (bodyPrefix != null && bodyPrefix.Length > 0 && remaining > 0)
+                        {
+                            var take = (int)Math.Min((ulong)bodyPrefix.Length, remaining);
+                            await fs.WriteAsync(bodyPrefix, 0, take);
+                            remaining -= (ulong)take;
+                        }
+                        while (remaining > 0)
+                        {
+                            var toLoad = (uint)Math.Min(64UL * 1024, remaining);
+                            var loaded = await reader.LoadAsync(toLoad);
+                            if (loaded == 0) break;
+                            // ReadBytes requires the buffer to match the unconsumed byte count exactly.
+                            var chunk = new byte[loaded];
+                            reader.ReadBytes(chunk);
+                            await fs.WriteAsync(chunk, 0, (int)loaded);
+                            remaining -= loaded;
+                        }
+                        if (remaining > 0)
+                        {
+                            fs.SetLength((long)current);
+                        }
+                        await fs.FlushAsync();
+                    }
+                }
+                catch
+                {
+                    try
+                    {
+                        using (var fs = await part.OpenStreamForWriteAsync())
+                        {
+                            fs.SetLength((long)current);
+                            await fs.FlushAsync();
+                        }
+                    }
+                    catch { }
+                    await WriteStringResponseAsync(output, "{\"ok\":false,\"offset\":" + current + "}", "500 Internal Server Error", "application/json; charset=utf-8");
+                    return;
+                }
+
+                if (remaining > 0)
+                {
+                    await WriteStringResponseAsync(output, "{\"ok\":false,\"offset\":" + current + "}", "400 Bad Request", "application/json; charset=utf-8");
+                    return;
+                }
+
+                var newLength = current + contentLength;
+                var done = (totalSize > 0 && newLength >= totalSize) || (totalSize == 0 && newLength == 0);
+                if (done)
+                {
+                    var meta = await ReadUploadMetaAsync(uploadsFolder, id);
+                    var fileItem = await FinalizeUploadAsync(uploadsFolder, id, meta.Item1 ?? requestedName);
+                    if (fileItem != null) await AddFileItemSafeAsync(fileItem);
+                    await WriteStringResponseAsync(output, "{\"ok\":true,\"offset\":" + newLength + ",\"done\":true}", "200 OK", "application/json; charset=utf-8");
+                }
+                else
+                {
+                    await WriteStringResponseAsync(output, "{\"ok\":true,\"offset\":" + newLength + ",\"done\":false}", "200 OK", "application/json; charset=utf-8");
+                }
+            }
+            catch { try { await WriteStringResponseAsync(output, "{\"ok\":false}", "500 Internal Server Error", "application/json; charset=utf-8"); } catch { } }
+        }
+
+        // Moves the completed partial file into the temp folder under its final name.
+        private async Task<FileItem> FinalizeUploadAsync(StorageFolder uploadsFolder, string id, string fallbackName)
+        {
+            try
+            {
+                StorageFile part = null;
+                try { part = await uploadsFolder.GetFileAsync(id + ".cxpart"); } catch { part = null; }
+                if (part == null) return null;
+
+                var finalName = SanitizeFileName(fallbackName);
+                var tempFolder = await FileHelper.GetTempFolderAsync();
+                StorageFile finalFile = null;
+                try
+                {
+                    // MoveAsync updates this StorageFile instance to the moved item.
+                    await part.MoveAsync(tempFolder, finalName, NameCollisionOption.GenerateUniqueName);
+                    finalFile = part;
+                }
+                catch
+                {
+                    try
+                    {
+                        finalFile = await part.CopyAsync(tempFolder, finalName, NameCollisionOption.GenerateUniqueName);
+                        try { await part.DeleteAsync(); } catch { }
+                    }
+                    catch { finalFile = null; }
+                }
+                try { var meta = await uploadsFolder.GetFileAsync(id + ".cxmeta"); await meta.DeleteAsync(); } catch { }
+                if (finalFile == null) return null;
+
+                return new FileItem
+                {
+                    FileName = finalFile.Name,
+                    FileSize = (long)(await finalFile.GetBasicPropertiesAsync()).Size,
+                    UploadTime = DateTimeOffset.Now,
+                    FilePath = finalFile.Path,
+                    IsImage = IsImageFile(finalFile.Name)
+                };
+            }
+            catch { return null; }
         }
 
         private int IndexOf(byte[] array, byte[] pattern, int start)
@@ -544,25 +939,51 @@ namespace CX_Drop.Http
 
         private string GetWebPageHtml()
         {
-            return @"<!doctype html>
+            long sizeLimit = GetSizeLimitBytes();
+            string sizeLimitText = sizeLimit > 0 ? (sizeLimit / (1024 * 1024)) + " MB" : "不限";
+            var html = @"<!doctype html>
 <html>
 <head>
 <meta charset='utf-8'>
 <title>CX Drop - 简单文件接收</title>
 <meta name='viewport' content='width=device-width,initial-scale=1,user-scalable=no'>
+<meta name='color-scheme' content='light dark'>
 <style>
-body{font-family:'Microsoft YaHei','Segoe UI',Arial,sans-serif;max-width:100vw;margin:0;padding:0;background:#f8f8f8;}
+:root{
+  color-scheme:light dark;
+  --bg:#f8f8f8; --fg:#222222; --card:#ffffff; --border:#dddddd; --border-soft:#cccccc;
+  --muted:#777777; --muted-soft:#888888; --thumb-bg:#eeeeee; --link:#0066cc; --danger:#c62828;
+  --button-bg:#ffffff; --button-fg:#222222;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#1b1b1b; --fg:#e8e8e8; --card:#262626; --border:#3a3a3a; --border-soft:#3a3a3a;
+    --muted:#9a9a9a; --muted-soft:#9a9a9a; --thumb-bg:#333333; --link:#4ea1ff; --danger:#ff6b6b;
+    --button-bg:#333333; --button-fg:#e8e8e8;
+  }
+}
+body{font-family:'Microsoft YaHei','Segoe UI',Arial,sans-serif;max-width:100vw;margin:0;padding:0;background:var(--bg);color:var(--fg);}
 .container{max-width:600px;margin:0 auto;padding:16px;}
 h2{font-size:1.5em;margin:16px 0;} 
 form{margin-bottom:12px;}
-.file{border-bottom:1px solid #ccc;padding:8px 0;display:flex;align-items:center;}
-.thumb{width:48px;height:48px;object-fit:cover;margin-right:8px;border-radius:4px;background:#eee}
-.meta{color:#777;font-size:12px;margin-top:4px}
+button{background:var(--button-bg);color:var(--button-fg);border:1px solid var(--border);border-radius:6px;padding:8px 12px;font-size:14px;}
+.file{border-bottom:1px solid var(--border-soft);padding:8px 0;display:flex;align-items:center;}
+.thumb{width:48px;height:48px;object-fit:cover;margin-right:8px;border-radius:4px;background:var(--thumb-bg)}
+.meta{color:var(--muted);font-size:12px;margin-top:4px}
 .filename{font-weight:600}
-a.filename-link{color:#0066cc;text-decoration:underline}
+a.filename-link{color:var(--link);text-decoration:underline}
 @media (max-width:600px){.container{padding:4vw;}h2{font-size:1.2em;}.file{font-size:0.95em;}}
-.progress-bar{width:100%;height:8px;background:#eee;border-radius:4px;overflow:hidden;margin:8px 0;}
+.progress-bar{width:100%;height:8px;background:var(--thumb-bg);border-radius:4px;overflow:hidden;margin:8px 0;}
 .progress-bar-inner{height:100%;background:#4caf50;width:0;transition:width 0.2s;}
+.hint{color:var(--muted-soft);font-size:12px;margin-top:6px;}
+.queue{margin-top:8px;}
+.queue-item{display:flex;align-items:center;background:var(--card);border:1px solid var(--border);border-radius:6px;padding:6px 8px;margin-top:6px;font-size:13px;}
+.queue-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.queue-size{color:var(--muted-soft);margin-left:8px;flex:none;}
+.queue-remove{color:var(--danger);margin-left:10px;cursor:pointer;flex:none;text-decoration:none;}
+.zipSel{margin-right:8px;flex:none;width:16px;height:16px;}
+.listbar{display:flex;align-items:center;justify-content:space-between;margin:8px 0;}
+.listbar label{display:flex;align-items:center;font-size:14px;color:var(--fg);}
 </style>
 </head>
 <body>
@@ -570,14 +991,23 @@ a.filename-link{color:#0066cc;text-decoration:underline}
 <h2>CX Drop - 简单文件接收</h2>
 <form id='uploadForm' method='post' enctype='multipart/form-data' action='/upload' onsubmit='return false;'>
 <input type='file' id='fileInput' name='file' multiple style='width:100%;max-width:100%;'/>
+<div class='hint'>可一次选择多个文件，也可分多次添加后一起上传；电脑上还支持拖拽文件到此处。上传中断后可再次点击“上传”从断点继续。<span id='limitInfo'></span></div>
+<div class='queue' id='queue'></div>
 <div class='progress-bar' id='progressBar' style='display:none;'><div class='progress-bar-inner' id='progressBarInner'></div></div>
-<button type='button' style='width:100%;margin-top:8px;' onclick='doUpload()'>上传</button>
+<button type='button' id='uploadBtn' style='width:100%;margin-top:8px;' onclick='doUpload()'>上传</button>
 </form>
+<div class='listbar'>
+<label><input type='checkbox' id='selectAll' style='margin-right:6px;' onchange='toggleSelectAll()'/>全选</label>
+<button type='button' id='zipBtn' onclick='downloadZip()' style='padding:6px 12px;'>打包下载</button>
+</div>
 <hr/>
 <div id='list'></div>
 </div>
 <script>
 var uploading = false;
+var queue = [];
+var MAX_UPLOAD_BYTES = __MAX_UPLOAD_BYTES__;
+var MAX_UPLOAD_TEXT = '__MAX_UPLOAD_TEXT__';
 
 function getList(callback){
   var url = '/list?_=' + (new Date()).getTime();
@@ -594,46 +1024,235 @@ function fallbackXHRList(callback){
   }catch(e){ callback([]); }
 }
 
+function formatSize(n){
+  if(n < 1024) return n + ' B';
+  if(n < 1024*1024) return (n/1024).toFixed(1) + ' KB';
+  if(n < 1024*1024*1024) return (n/1024/1024).toFixed(2) + ' MB';
+  return (n/1024/1024/1024).toFixed(2) + ' GB';
+}
+function addFiles(fileList){
+  if(!fileList || !fileList.length) return;
+  for(var i=0;i<fileList.length;i++){
+    var f = fileList[i];
+    var dup = false;
+    for(var j=0;j<queue.length;j++){
+      if(queue[j].name === f.name && queue[j].size === f.size){ dup = true; break; }
+    }
+    if(!dup) queue.push(f);
+  }
+  renderQueue();
+}
+function removeFromQueue(i){
+  queue.splice(i,1);
+  renderQueue();
+}
+function renderQueue(){
+  var el = document.getElementById('queue');
+  var btn = document.getElementById('uploadBtn');
+  while(el.firstChild) el.removeChild(el.firstChild);
+  if(!queue.length){ btn.textContent = '上传'; return; }
+  for(var i=0;i<queue.length;i++){
+    (function(idx){
+      var f = queue[idx];
+      var row = document.createElement('div'); row.className = 'queue-item';
+      var nm = document.createElement('span'); nm.className = 'queue-name'; nm.textContent = f.name;
+      var sz = document.createElement('span'); sz.className = 'queue-size'; sz.textContent = formatSize(f.size);
+      var rm = document.createElement('a'); rm.className = 'queue-remove'; rm.href = 'javascript:void(0)'; rm.textContent = '移除';
+      rm.onclick = function(){ removeFromQueue(idx); };
+      row.appendChild(nm); row.appendChild(sz); row.appendChild(rm);
+      el.appendChild(row);
+    })(i);
+  }
+  btn.textContent = '上传（' + queue.length + ' 个文件）';
+}
+function showProgress(pct){
+  document.getElementById('progressBar').style.display = 'block';
+  document.getElementById('progressBarInner').style.width = pct + '%';
+}
+function hideProgress(){
+  document.getElementById('progressBar').style.display = 'none';
+  document.getElementById('progressBarInner').style.width = '0';
+}
 function doUpload(){
   if(uploading) return;
-  var input=document.getElementById('fileInput');
-  var files=input.files;
-  if(!files || !files.length) return alert('请选择文件');
+  if(!queue.length) return alert('请先选择文件');
+
+  if(MAX_UPLOAD_BYTES > 0){
+    var oversize = [];
+    for(var k=0;k<queue.length;k++){ if(queue[k].size > MAX_UPLOAD_BYTES) oversize.push(queue[k]); }
+    if(oversize.length){
+      var names = oversize.map(function(f){ return f.name; }).join('、');
+      alert('以下文件超过大小上限（' + MAX_UPLOAD_TEXT + '），已跳过：\n' + names);
+      queue = queue.filter(function(f){ return oversize.indexOf(f) < 0; });
+      renderQueue();
+    }
+    if(!queue.length) return alert('没有要上传的文件');
+  }
 
   getList(function(items){
     var exists = {};
     for(var i=0;i<items.length;i++) exists[items[i].FileName]=true;
-    var duplicate = false;
-    if(window.FormData){
-      var form = new FormData();
-      var added = 0;
-      for(var j=0;j<files.length;j++){
-        if(exists[files[j].name]){ duplicate = true; continue; }
-        form.append('file', files[j]);
-        added++;
-      }
-      if(duplicate) alert('部分文件已存在，已跳过重复文件');
-      if(added===0) return alert('没有要上传的文件');
-
-      var xhr = new XMLHttpRequest();
-      xhr.open('POST', '/upload', true);
-      if(xhr.upload && ('onprogress' in xhr.upload)){
-        xhr.upload.onprogress = function(e){ if(e.lengthComputable){ var percent = Math.round(e.loaded*100/e.total); document.getElementById('progressBar').style.display='block'; document.getElementById('progressBarInner').style.width = percent + '%'; } };
-      }
-      xhr.onload = function(){ document.getElementById('progressBar').style.display='none'; document.getElementById('progressBarInner').style.width='0'; uploading = false; if(xhr.status>=200 && xhr.status<300){ loadList(); } else { alert('上传失败'); } };
-      xhr.onerror = function(){ uploading = false; alert('上传失败'); };
-      uploading = true; try{ xhr.send(form); }catch(e){ uploading=false; alert('上传失败'); }
-
-    } else {
-      if(duplicate) alert('部分文件已存在，已跳过重复文件');
-      var iframe = document.createElement('iframe'); iframe.name = 'upload_iframe_' + (new Date()).getTime(); iframe.style.display = 'none'; document.body.appendChild(iframe);
-      var formEl = document.createElement('form'); formEl.method = 'post'; formEl.enctype = 'multipart/form-data'; formEl.action = '/upload'; formEl.target = iframe.name;
-      var clone = input.cloneNode(); input.parentNode.insertBefore(clone, input);
-      formEl.appendChild(input); document.body.appendChild(formEl);
-      iframe.onload = function(){ try{ if(formEl.parentNode) formEl.parentNode.removeChild(formEl); if(iframe.parentNode) iframe.parentNode.removeChild(iframe); loadList(); }catch(e){} uploading = false; };
-      uploading = true; try{ formEl.submit(); }catch(e){ uploading=false; alert('上传失败'); }
+    var pending = [], skipped = 0;
+    for(var j=0;j<queue.length;j++){
+      if(exists[queue[j].name]) skipped++;
+      else pending.push(queue[j]);
     }
+    if(skipped){
+      queue = queue.filter(function(f){ return pending.indexOf(f) >= 0; });
+      renderQueue();
+      alert('部分文件已存在，已跳过 ' + skipped + ' 个重复文件');
+    }
+    if(!pending.length) return alert('没有要上传的文件');
+    uploading = true; showProgress(0);
+    uploadNext(pending, 0);
   });
+}
+var CHUNK_SIZE = 8 * 1024 * 1024;
+
+function fileId(f){
+  var s = f.name + '|' + f.size + '|' + (f.lastModified || 0);
+  var h = 2166136261 >>> 0;
+  for(var i=0;i<s.length;i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return ('00000000' + h.toString(16)).slice(-8) + '-' + f.size.toString(16);
+}
+function getJSON(url, onOk, onErr){
+  var xhr = new XMLHttpRequest();
+  xhr.open('GET', url, true);
+  xhr.onload = function(){
+    if(xhr.status >= 200 && xhr.status < 300){
+      var data = null; try{ data = JSON.parse(xhr.responseText); }catch(e){ data = null; }
+      if(onOk) onOk(data);
+    } else if(onErr) onErr();
+  };
+  xhr.onerror = function(){ if(onErr) onErr(); };
+  try{ xhr.send(); }catch(e){ if(onErr) onErr(); }
+}
+function postJSON(url, onDone){
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', url, true);
+  xhr.onload = function(){ if(onDone) onDone(); };
+  xhr.onerror = function(){ if(onDone) onDone(); };
+  try{ xhr.send(); }catch(e){ if(onDone) onDone(); }
+}
+function uploadNext(files, idx){
+  if(idx >= files.length){
+    uploading = false; showProgress(100);
+    setTimeout(hideProgress, 400);
+    loadList();
+    return;
+  }
+  var f = files[idx];
+  var id = fileId(f);
+  // Ask the server how much of this file it already has (resume support).
+  getJSON('/upload/status?id=' + id, function(status){
+    if(status && status.size && status.size !== f.size){
+      // Stale partial for a different revision of the file: discard and restart.
+      postJSON('/upload/reset?id=' + id, function(){ sendChunk(f, id, files, idx, 0, 0); });
+      return;
+    }
+    var offset = (status && typeof status.offset === 'number') ? status.offset : 0;
+    if(offset > f.size) offset = 0;
+    sendChunk(f, id, files, idx, offset, 0);
+  }, function(){ sendChunk(f, id, files, idx, 0, 0); });
+}
+function sendChunk(f, id, files, idx, offset, retries){
+  if(f.size > 0 && offset >= f.size){ finishFile(f, files, idx); return; }
+  var end = Math.min(offset + CHUNK_SIZE, f.size);
+  var blob = f.slice(offset, end);
+  var xhr = new XMLHttpRequest();
+  xhr.open('POST', '/upload?name=' + encodeURIComponent(f.name) + '&id=' + id + '&size=' + f.size + '&offset=' + offset, true);
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  if(xhr.upload && ('onprogress' in xhr.upload)){
+    xhr.upload.onprogress = function(e){
+      if(e.lengthComputable && f.size > 0){
+        var doneBytes = offset + (e.loaded / e.total) * (end - offset);
+        showProgress(Math.round(((idx + Math.min(doneBytes / f.size, 1)) / files.length) * 100));
+      }
+    };
+  }
+  var fail = function(){
+    uploading = false; hideProgress(); loadList();
+    alert('上传中断：' + f.name + '\n已上传部分已保存在服务器，再次点击“上传”将从断点继续。');
+  };
+  xhr.onload = function(){
+    if(xhr.status >= 200 && xhr.status < 300){
+      var res = null; try{ res = JSON.parse(xhr.responseText); }catch(e){ res = null; }
+      if(res && res.done){ finishFile(f, files, idx); return; }
+      var next = (res && typeof res.offset === 'number') ? res.offset : end;
+      if(next <= offset){ fail(); return; }
+      sendChunk(f, id, files, idx, next, retries);
+    } else if(xhr.status === 413){
+      var qi = queue.indexOf(f);
+      if(qi >= 0){ queue.splice(qi, 1); renderQueue(); }
+      alert('文件超过大小上限（' + MAX_UPLOAD_TEXT + '），无法上传：' + f.name);
+      uploadNext(files, idx + 1);
+    } else if(xhr.status === 409 || xhr.status === 400 || xhr.status === 500){
+      var res = null; try{ res = JSON.parse(xhr.responseText); }catch(e){ res = null; }
+      if(res && typeof res.offset === 'number' && retries < 5){ sendChunk(f, id, files, idx, res.offset, retries + 1); }
+      else { fail(); }
+    } else { fail(); }
+  };
+  xhr.onerror = function(){ fail(); };
+  try{ xhr.send(blob); }catch(e){ fail(); }
+}
+function finishFile(f, files, idx){
+  var qi = queue.indexOf(f);
+  if(qi >= 0){ queue.splice(qi, 1); renderQueue(); }
+  uploadNext(files, idx + 1);
+}
+function initUpload(){
+  var li = document.getElementById('limitInfo');
+  if(li) li.textContent = ' 单个文件上限：' + MAX_UPLOAD_TEXT + '（可在应用设置中调整）。';
+  // Re-render the list when the system switches between light and dark mode so that
+  // generated icons pick up the new palette too.
+  try{
+    var mq = window.matchMedia('(prefers-color-scheme: dark)');
+    var onSchemeChange = function(){ try{ loadList(); }catch(e){} };
+    if(mq.addEventListener) mq.addEventListener('change', onSchemeChange);
+    else if(mq.addListener) mq.addListener(onSchemeChange);
+  }catch(e){}
+  var input = document.getElementById('fileInput');
+  input.addEventListener('change', function(){ addFiles(this.files); this.value = ''; });
+  var zone = document.getElementById('uploadForm');
+  zone.addEventListener('dragover', function(e){ e.preventDefault(); });
+  zone.addEventListener('drop', function(e){ e.preventDefault(); if(e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files); });
+}
+
+function getCheckedNames(){
+  var boxes = document.querySelectorAll('#list .zipSel');
+  var names = [];
+  for(var i=0;i<boxes.length;i++){ if(boxes[i].checked){ names.push(boxes[i].getAttribute('data-name')); } }
+  return names;
+}
+function updateZipButton(){
+  try{
+    var n = getCheckedNames().length;
+    var btn = document.getElementById('zipBtn');
+    if(btn) btn.textContent = n > 0 ? ('打包下载（' + n + '）') : '打包下载';
+    var total = document.querySelectorAll('#list .zipSel').length;
+    var sa = document.getElementById('selectAll');
+    if(sa){ sa.checked = (total > 0 && n === total); sa.indeterminate = (n > 0 && n < total); }
+  }catch(e){}
+}
+function toggleSelectAll(){
+  var sa = document.getElementById('selectAll');
+  var on = sa ? sa.checked : false;
+  var boxes = document.querySelectorAll('#list .zipSel');
+  for(var i=0;i<boxes.length;i++){ boxes[i].checked = on; }
+  updateZipButton();
+}
+function downloadZip(){
+  var names = getCheckedNames();
+  if(!names.length){
+    if(!confirm('未选择任何文件，是否打包下载全部文件？')) return;
+  }
+  var url = '/zip';
+  if(names.length){
+    var parts = [];
+    for(var i=0;i<names.length;i++){ parts.push('name=' + encodeURIComponent(names[i])); }
+    url += '?' + parts.join('&');
+  }
+  window.location.href = url;
 }
 
 function formatTime(t){ try{ var d = new Date(t); return d.toLocaleString(); }catch(e){ return t; } }
@@ -644,11 +1263,13 @@ function loadList(){
     for(var i=0;i<items.length;i++){
       var it = items[i];
       var div = document.createElement('div'); div.className='file';
+      var cb = document.createElement('input'); cb.type='checkbox'; cb.className='zipSel'; cb.setAttribute('data-name', it.FileName); cb.setAttribute('onchange', 'updateZipButton()');
+      div.appendChild(cb);
       var img = document.createElement('img'); img.className='thumb';
       // Prefer server-provided Icon; fallback to file thumbnail for images or generated SVG icon
       if(it.Icon && it.Icon.length){
         img.src = it.Icon;
-      } else if(it.FileName && it.FileName.match(/\.(jpg|jpeg|png|gif)$/i)){
+       } else if(it.FileName && it.FileName.match(/\.(jpg|jpeg|png|gif|bmp|webp)$/i)){
         img.src = '/files/' + encodeURIComponent(it.FileName);
       } else {
         // generate icon based on extension
@@ -666,14 +1287,19 @@ function loadList(){
       html += div.outerHTML;
     }
     document.getElementById('list').innerHTML = html;
+    updateZipButton();
   });
 }
 
+function isDarkMode(){
+  try{ return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); }catch(e){ return false; }
+}
 function generateIconDataUrl(ext){
   if(!ext) ext = 'file';
   var w = 48, h = 48;
-  var bg = '#e0e0e0';
-  var fg = '#555';
+  var dark = isDarkMode();
+  var bg = dark ? '#3a3a3a' : '#e0e0e0';
+  var fg = dark ? '#c8c8c8' : '#555';
   // audio special
   var audioExts = {'mp3':1,'wav':1,'ogg':1,'m4a':1,'aac':1,'flac':1};
   if(audioExts[ext]){
@@ -693,9 +1319,28 @@ function generateIconDataUrl(ext){
 }
 
 loadList();
+initUpload();
 </script>
 </body>
 </html>";
+            html = html.Replace("__MAX_UPLOAD_BYTES__", sizeLimit.ToString());
+            html = html.Replace("__MAX_UPLOAD_TEXT__", sizeLimitText);
+            return html;
+        }
+
+        // Size limit (in bytes) for incoming uploads; 0 means unlimited.
+        private static long GetSizeLimitBytes()
+        {
+            try
+            {
+                var raw = ApplicationData.Current.LocalSettings.Values["SizeLimitMB"];
+                long mb = 100; // matches the settings page default
+                if (raw != null && long.TryParse(raw.ToString(), out var parsed)) mb = parsed;
+                if (mb <= 0) return 0;
+                return mb * 1024 * 1024;
+            }
+            catch { }
+            return 100L * 1024 * 1024;
         }
     }
 }

@@ -27,6 +27,7 @@ namespace CX_Drop
         private const string DefaultSizeLimitMB = "100";
         private const int DefaultTileSpeed = 2; // 0=slow,1=medium,2=fast (default fast)
         private const bool DefaultTileEnabled = true;
+        private const bool DefaultCloseToBackground = false;
 
         // defaults for scheduling
         private static readonly TimeSpan DefaultStartTime = TimeSpan.FromHours(8); // 08:00
@@ -155,6 +156,11 @@ namespace CX_Drop
             if (tileSlider != null) tileSlider.IsEnabled = tileEnabled;
             var pinTileButton = this.FindName("PinTileButton") as Button;
             if (pinTileButton != null) pinTileButton.IsEnabled = tileEnabled;
+
+            bool closeToBackground = DefaultCloseToBackground;
+            try { if (local.Values.ContainsKey("CloseToBackground")) bool.TryParse(local.Values["CloseToBackground"]?.ToString(), out closeToBackground); } catch { }
+            var closeBgToggle = this.FindName("CloseToBackgroundToggle") as ToggleSwitch;
+            if (closeBgToggle != null) closeBgToggle.IsOn = closeToBackground;
 
             // load scheduling settings
             try
@@ -353,6 +359,9 @@ namespace CX_Drop
             var tileEnabledToggle = this.FindName("TileEnabledToggle") as ToggleSwitch;
             if (tileEnabledToggle != null) local.Values["TileEnabled"] = tileEnabledToggle.IsOn.ToString();
 
+            var closeBgToggle = this.FindName("CloseToBackgroundToggle") as ToggleSwitch;
+            if (closeBgToggle != null) local.Values["CloseToBackground"] = closeBgToggle.IsOn.ToString();
+
             // save scheduling settings
             try
             {
@@ -439,6 +448,8 @@ namespace CX_Drop
             if (tileEnabledToggle != null) tileEnabledToggle.IsOn = DefaultTileEnabled;
             var pinTileButton = this.FindName("PinTileButton") as Button;
             if (pinTileButton != null) pinTileButton.IsEnabled = DefaultTileEnabled;
+            var closeBgToggle = this.FindName("CloseToBackgroundToggle") as ToggleSwitch;
+            if (closeBgToggle != null) closeBgToggle.IsOn = DefaultCloseToBackground;
 
             if (autoSchedToggle != null) autoSchedToggle.IsOn = DefaultAutoSchedule;
             if (startPicker != null) startPicker.Time = new TimeSpan(DefaultStartTime.Hours, DefaultStartTime.Minutes, 0);
@@ -456,6 +467,7 @@ namespace CX_Drop
             local.Values["TileSpeed"] = DefaultTileSpeed.ToString();
             local.Values["TileFreqPct"] = "120"; // fast
             local.Values["TileEnabled"] = DefaultTileEnabled.ToString();
+            local.Values["CloseToBackground"] = DefaultCloseToBackground.ToString();
 
             local.Values["AutoSchedule"] = DefaultAutoSchedule.ToString();
             local.Values["AutoScheduleStart"] = DefaultStartTime.ToString();

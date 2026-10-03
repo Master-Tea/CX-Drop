@@ -82,6 +82,17 @@ namespace CX_Drop.Helpers
             {
                 await file.DeleteAsync();
             }
+            // Also discard pending resumable-upload data.
+            try
+            {
+                var uploads = await folder.GetFolderAsync(".cxdrop-uploads");
+                var pending = await uploads.GetFilesAsync();
+                foreach (var p in pending)
+                {
+                    await p.DeleteAsync();
+                }
+            }
+            catch { }
         }
 
         private static async Task<StorageFolder> GetDefaultTempFolderAsync()

@@ -8,92 +8,143 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <Page.Resources>
+        <Style x:Key="SectionHeaderStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,26,0,8"/>
+        </Style>
+        <Style x:Key="RowLabelStyle" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+    </Page.Resources>
     <Page.BottomAppBar>
         <CommandBar>
             <AppBarButton Icon="Back" Label="返回主页" Click="Back_Click"/>
             <AppBarButton Icon="Save" Label="保存设置" Click="Save_Click"/>
         </CommandBar>
     </Page.BottomAppBar>
-    <ScrollViewer VerticalScrollMode="Auto" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
-        <StackPanel Margin="24">
+    <ScrollViewer VerticalScrollMode="Auto" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="20,0,20,24">
+
+            <TextBlock Text="基础设置" Style="{StaticResource SectionHeaderStyle}"/>
             <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="180"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="端口设置" VerticalAlignment="Center"/>
-                <TextBox x:Name="PortBox" Grid.Column="1" HorizontalAlignment="Stretch" Margin="12,0,0,0"/>
-                <TextBlock Grid.Row="1" Text="临时文件大小限制 (MB)" VerticalAlignment="Center" Margin="0,12,0,0"/>
-                <TextBox x:Name="SizeLimitBox" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" Margin="12,12,0,0"/>
-                <TextBlock Grid.Row="2" Text="IP 协议版本" VerticalAlignment="Center" Margin="0,12,0,0"/>
-                <ComboBox x:Name="IPModeCombo" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" Margin="12,12,0,0">
+
+                <TextBlock Text="端口设置" Style="{StaticResource RowLabelStyle}"/>
+                <TextBox x:Name="PortBox" Grid.Column="1" Margin="12,0,0,0"/>
+
+                <TextBlock Grid.Row="1" Text="临时文件大小限制 (MB)" Style="{StaticResource RowLabelStyle}" Margin="0,10,0,0"/>
+                <TextBox x:Name="SizeLimitBox" Grid.Row="1" Grid.Column="1" Margin="12,10,0,0"/>
+
+                <TextBlock Grid.Row="2" Text="IP 协议版本" Style="{StaticResource RowLabelStyle}" Margin="0,10,0,0"/>
+                <ComboBox x:Name="IPModeCombo" Grid.Row="2" Grid.Column="1" Margin="12,10,0,0" HorizontalAlignment="Stretch" VerticalAlignment="Center">
                     <ComboBoxItem Content="IPv4" />
                     <ComboBoxItem Content="IPv6" />
                 </ComboBox>
-                <TextBlock Grid.Row="3" Text="默认网卡类型" VerticalAlignment="Center" Margin="0,12,0,0"/>
-                <ComboBox x:Name="AdapterTypeCombo" Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" Margin="12,12,0,0">
+
+                <TextBlock Grid.Row="3" Text="默认网卡类型" Style="{StaticResource RowLabelStyle}" Margin="0,10,0,0"/>
+                <ComboBox x:Name="AdapterTypeCombo" Grid.Row="3" Grid.Column="1" Margin="12,10,0,0" HorizontalAlignment="Stretch" VerticalAlignment="Center">
                     <ComboBoxItem Content="自动" Tag="Auto"/>
                 </ComboBox>
             </Grid>
-            <TextBlock Text="临时文件路径" Margin="0,20,0,6" FontWeight="SemiBold"/>
-            <TextBlock Text="当前路径"/>
-            <TextBox x:Name="TempFolderPathBox" IsReadOnly="True" TextWrapping="Wrap" HorizontalAlignment="Stretch" Margin="0,6,0,0"/>
-            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+
+            <TextBlock Text="临时文件" Style="{StaticResource SectionHeaderStyle}"/>
+            <TextBlock Text="当前路径" Style="{StaticResource RowLabelStyle}"/>
+            <TextBox x:Name="TempFolderPathBox" IsReadOnly="True" TextWrapping="Wrap" Margin="0,6,0,0"/>
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                 <Button Content="选择文件夹" Click="SelectTempFolder_Click"/>
                 <Button Content="恢复默认路径" Click="RestoreDefaultTempFolder_Click" Margin="8,0,0,0"/>
             </StackPanel>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,12,0,0">
-                <TextBlock Text="启用动态磁贴" VerticalAlignment="Center" Width="180"/>
-                <ToggleSwitch x:Name="TileEnabledToggle" Toggled="TileEnabled_Toggled"/>
-            </StackPanel>
-            <TextBlock Text="磁贴更新速度" Margin="0,12,0,0"/>
-            <StackPanel x:Name="TileSpeedPanel" Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="慢" VerticalAlignment="Center" Width="30"/>
-                <Slider x:Name="TileSpeedSlider" Width="240" Minimum="0" Maximum="2" TickFrequency="1" Value="2"/>
-                <TextBlock Text="快" VerticalAlignment="Center" Width="30"/>
-            </StackPanel>
 
-            <!-- New scheduling UI -->
-            <TextBlock Text="服务器自动启停设置" Margin="0,18,0,6" FontWeight="SemiBold"/>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="按每天时间段自动启停" VerticalAlignment="Center" Width="180"/>
-                <ToggleSwitch x:Name="AutoScheduleToggle"/>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                <TextBlock Text="开始时间" VerticalAlignment="Center" Width="80"/>
-                <TimePicker x:Name="StartTimePicker" Width="140"/>
-            </StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                    <TextBlock Text="结束时间" VerticalAlignment="Center" Margin="0,0,0,0" Width="80"/>
-                <TimePicker x:Name="EndTimePicker" Width="140"/>
-            </StackPanel>
+            <TextBlock Text="动态磁贴" Style="{StaticResource SectionHeaderStyle}"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="180"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
 
+                <TextBlock Text="启用动态磁贴" Style="{StaticResource RowLabelStyle}"/>
+                <ToggleSwitch x:Name="TileEnabledToggle" Grid.Column="1" Margin="12,0,0,0" Toggled="TileEnabled_Toggled"/>
 
-            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                <TextBlock Text="运行若干分钟后自动关闭" VerticalAlignment="Center" Width="180"/>
-                <ToggleSwitch x:Name="AutoStopToggle"/>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                <TextBox x:Name="AutoStopValueBox" Width="80" HorizontalAlignment="Left"/>
-                <ComboBox x:Name="AutoStopUnitCombo" Width="120" Margin="8,0,0,0">
-                    <ComboBoxItem Content="分钟" />
-                    <ComboBoxItem Content="小时" />
-                </ComboBox>
-            </StackPanel>
+                <TextBlock Grid.Row="1" Text="磁贴更新速度" Style="{StaticResource RowLabelStyle}" Margin="0,10,0,0"/>
+                <StackPanel x:Name="TileSpeedPanel" Grid.Row="1" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,10,0,0">
+                    <TextBlock Text="慢" VerticalAlignment="Center" Width="30"/>
+                    <Slider x:Name="TileSpeedSlider" Width="240" Minimum="0" Maximum="2" TickFrequency="1" Value="2"/>
+                    <TextBlock Text="快" VerticalAlignment="Center" Width="30"/>
+                </StackPanel>
+            </Grid>
 
-            <StackPanel Orientation="Horizontal" Margin="0,24,0,0">
-                <Button Content="恢复默认值" Click="RestoreDefaults_Click" Width="120"/>
-            </StackPanel>
+            <TextBlock Text="关闭行为" Style="{StaticResource SectionHeaderStyle}"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="180"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
 
-            <TextBlock x:Name="AppVersionText" Margin="0,24,0,0" Foreground="Gray"/>
-            <TextBlock x:Name="SystemInfoText" Margin="0,6,0,24" Foreground="Gray" TextWrapping="Wrap"/>
-            <TextBlock Text="© 2026 CX-Work 保留所有权利。" Foreground="Gray"/>
+                <TextBlock Text="关闭窗口后转为后台运行" Style="{StaticResource RowLabelStyle}"/>
+                <ToggleSwitch x:Name="CloseToBackgroundToggle" Grid.Column="1" Margin="12,0,0,0"/>
+
+                <TextBlock Grid.Row="1" Grid.Column="1" Text="开启后点击窗口关闭按钮不会退出应用，而是最小化到后台继续提供文件服务；可从任务栏恢复窗口。" Foreground="Gray" FontSize="12" TextWrapping="Wrap" Margin="12,6,0,0"/>
+            </Grid>
+
+            <TextBlock Text="服务器自动启停设置" Style="{StaticResource SectionHeaderStyle}"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="180"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Text="按每天时间段自动启停" Style="{StaticResource RowLabelStyle}"/>
+                <ToggleSwitch x:Name="AutoScheduleToggle" Grid.Column="1" Margin="12,0,0,0"/>
+
+                <TextBlock Grid.Row="1" Text="开始时间" Style="{StaticResource RowLabelStyle}" Margin="0,10,0,0"/>
+                <TimePicker x:Name="StartTimePicker" Grid.Row="1" Grid.Column="1" Margin="12,10,0,0" HorizontalAlignment="Stretch"/>
+
+                <TextBlock Grid.Row="2" Text="结束时间" Style="{StaticResource RowLabelStyle}" Margin="0,10,0,0"/>
+                <TimePicker x:Name="EndTimePicker" Grid.Row="2" Grid.Column="1" Margin="12,10,0,0" HorizontalAlignment="Stretch"/>
+
+                <TextBlock Grid.Row="3" Text="运行若干分钟后自动关闭" Style="{StaticResource RowLabelStyle}" Margin="0,14,0,0"/>
+                <ToggleSwitch x:Name="AutoStopToggle" Grid.Row="3" Grid.Column="1" Margin="12,14,0,0"/>
+
+                <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Margin="12,10,0,0">
+                    <TextBox x:Name="AutoStopValueBox" Width="100"/>
+                    <ComboBox x:Name="AutoStopUnitCombo" Width="172" Margin="8,0,0,0">
+                        <ComboBoxItem Content="分钟" />
+                        <ComboBoxItem Content="小时" />
+                    </ComboBox>
+                </StackPanel>
+            </Grid>
+
+            <Button Content="恢复默认值" Click="RestoreDefaults_Click" Width="120" Margin="0,28,0,0"/>
+
+            <TextBlock x:Name="AppVersionText" Margin="0,28,0,0" Foreground="Gray"/>
+            <TextBlock x:Name="SystemInfoText" Margin="0,6,0,0" Foreground="Gray" TextWrapping="Wrap"/>
+            <TextBlock Text="© 2026 CX-Work 保留所有权利。" Margin="0,10,0,0" Foreground="Gray"/>
             <TextBlock Text="由茶香（Master Tea）开发打包发布" Foreground="Gray"/>
         </StackPanel>
     </ScrollViewer>

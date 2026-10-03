@@ -2,14 +2,14 @@ using System;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using Windows.UI.Xaml.Media.Imaging;
+using Windows.UI.Xaml.Media;
 
 namespace CX_Drop.Models
 {
     public class FileItem : INotifyPropertyChanged
     {
         private bool _isSelected;
-        private BitmapImage _icon;
+        private ImageSource _icon;
         private bool _isPinned;
         private string _fileName;
         private long _sequence;
@@ -25,7 +25,7 @@ namespace CX_Drop.Models
         public string FilePath { get; set; }
         public bool IsImage { get; set; }
 
-        public BitmapImage Icon
+        public ImageSource Icon
         {
             get => _icon;
             set { _icon = value; OnPropertyChanged(); }
@@ -58,7 +58,7 @@ namespace CX_Drop.Models
             set { _pinTime = value; OnPropertyChanged(); }
         }
 
-        // Text to show at end when pinned — use Segoe MDL2 Assets glyph U+E718 (pin) to avoid emoji rendering issues
+        // Text to show at end when pinned 锟斤拷 use Segoe MDL2 Assets glyph U+E718 (pin) to avoid emoji rendering issues
         public string DisplayPinText => IsPinned ? "\uE718" : string.Empty;
 
         // Display name (no prefix). Pin indicator is shown separately at the end.
@@ -70,7 +70,7 @@ namespace CX_Drop.Models
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
         }
 
-        // 新增显示元信息：大小（MB，保留两位）和上传时间
+        // 锟斤拷锟斤拷锟斤拷示元锟斤拷息锟斤拷锟斤拷小锟斤拷MB锟斤拷锟斤拷锟斤拷锟斤拷位锟斤拷锟斤拷锟较达拷时锟斤拷
         public string DisplayMeta
         {
             get

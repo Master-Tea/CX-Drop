@@ -39,11 +39,13 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
-                <Button x:Name="QrButton" Click="QrButton_Click" MinWidth="40" MinHeight="28" Margin="0,0,4,0" VerticalAlignment="Center" ToolTipService.ToolTip="显示二维码">
-                    <Image Source="/Assets/Tab icon/ed14.png" Width="20" Height="20"/>
+                <Button x:Name="QrButton" Click="QrButton_Click" Width="40" Height="40" Padding="0" Margin="0,0,4,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" VerticalAlignment="Center" ToolTipService.ToolTip="显示二维码">
+                    <Path x:Name="QrIconPath" Width="24" Height="24" Stretch="None" HorizontalAlignment="Center" VerticalAlignment="Center"
+                          Fill="{Binding Foreground, ElementName=QrButton}"
+                          Data="M3 11h8V3H3v8zm2-6h4v4H5V5zM3 21h8v-8H3v8zm2-6h4v4H5v-4zM13 3v8h8V3h-8zm6 6h-4V5h4v4zM13 13h2v2h-2zM15 15h2v2h-2zM13 17h2v2h-2zM15 19h2v2h-2zM17 17h2v2h-2zM17 13h2v2h-2zM19 15h2v2h-2zM19 19h2v2h-2z"/>
                 </Button>
 
-                <Button x:Name="CopyIpButton" Grid.Column="0" Click="CopyIpButton_Click" MinWidth="40" MinHeight="28" Margin="44,0,8,0" VerticalAlignment="Center" ToolTipService.ToolTip="复制IP地址">
+                <Button x:Name="CopyIpButton" Grid.Column="0" Click="CopyIpButton_Click" Width="40" Height="40" Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Margin="44,0,8,0" VerticalAlignment="Center" ToolTipService.ToolTip="复制IP地址">
                     <SymbolIcon Symbol="Copy"/>
                 </Button>
 

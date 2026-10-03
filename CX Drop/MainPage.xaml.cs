@@ -20,6 +20,8 @@ using System.IO;
 using Windows.Storage.Streams;
 using System.Collections.Generic;
 using Windows.ApplicationModel;
+using Windows.ApplicationModel.ExtendedExecution;
+using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Reflection;
 using ZXing;
@@ -34,6 +36,7 @@ using Windows.Networking; // added to reference HostNameType
 using System.Text;
 using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Navigation;
+using Windows.UI.Core.Preview;
 
 namespace CX_Drop
 {
@@ -77,6 +80,32 @@ namespace CX_Drop
         public MainPage()
         {
             this.InitializeComponent();
+            try
+            {
+                SystemNavigationManagerPreview.GetForCurrentView().CloseRequested += async (s, e) =>
+                {
+                    bool background = false;
+                    try { bool.TryParse(ApplicationData.Current.LocalSettings.Values["CloseToBackground"]?.ToString(), out background); } catch { }
+                    if (!background) return;
+                    e.Handled = true;
+                    var deferral = e.GetDeferral();
+                    try { await EnterBackgroundModeAsync(); }
+                    finally { deferral.Complete(); }
+                    // Minimize again after the close request has fully completed, otherwise the
+                    // framework may re-activate the window right after the deferral finishes.
+                    await Task.Delay(250);
+                    MinimizeAppWindow();
+                };
+                Window.Current.CoreWindow.VisibilityChanged += (s, a) =>
+                {
+                    if (a.Visible && _backgroundSession != null)
+                    {
+                        try { _backgroundSession.Dispose(); } catch { }
+                        _backgroundSession = null;
+                    }
+                };
+            }
+            catch { }
             FileListView.ItemsSource = _fileList;
             FileListView.SelectionMode = ListViewSelectionMode.Multiple;
             _fileList.CollectionChanged += FileList_CollectionChanged;
@@ -332,7 +361,7 @@ namespace CX_Drop
                             FileSize = (long)props.Size,
                             UploadTime = sf.DateCreated,
                             FilePath = sf.Path,
-                            IsImage = sf.FileType.ToLower().Contains(".jpg") || sf.FileType.ToLower().Contains(".png") || sf.FileType.ToLower().Contains(".jpeg") || sf.FileType.ToLower().Contains(".gif") || sf.FileType.ToLower().Contains(".bmp"),
+                            IsImage = IsImageFile(sf.Name),
                             Sequence = ++_sequenceCounter
                         };
                         await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Add(item));
@@ -457,7 +486,7 @@ namespace CX_Drop
                             FileSize = (long)props.Size,
                             UploadTime = sf.DateCreated,
                             FilePath = sf.Path,
-                            IsImage = sf.FileType.ToLower().Contains(".jpg") || sf.FileType.ToLower().Contains(".png") || sf.FileType.ToLower().Contains(".jpeg") || sf.FileType.ToLower().Contains(".gif") || sf.FileType.ToLower().Contains(".bmp"),
+                            IsImage = IsImageFile(sf.Name),
                             Sequence = ++_sequenceCounter
                         };
                         await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Add(item));
@@ -774,7 +803,8 @@ namespace CX_Drop
                         var sf = await StorageFile.GetFileFromPathAsync(fi.FilePath);
                         using (var stream = await sf.OpenAsync(FileAccessMode.Read))
                         {
-                            var bmp = new BitmapImage();
+                            // Decode at thumbnail size to keep large photos (HEIC/JPEG) memory friendly.
+                            var bmp = new BitmapImage { DecodePixelWidth = 96 };
                             await bmp.SetSourceAsync(stream);
                             fi.Icon = bmp;
                             return;
@@ -782,7 +812,27 @@ namespace CX_Drop
                     }
                     catch
                     {
-                        // fallthrough to generic image icon
+                        // Some Windows builds do not load WebP through BitmapImage.
+                        // BitmapDecoder provides the same preview path when available.
+                        try
+                        {
+                            var sf = await StorageFile.GetFileFromPathAsync(fi.FilePath);
+                            using (var stream = await sf.OpenAsync(FileAccessMode.Read))
+                            {
+                                var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+                                var softwareBitmap = await decoder.GetSoftwareBitmapAsync(
+                                    Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                                    Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied);
+                                var source = new SoftwareBitmapSource();
+                                await source.SetBitmapAsync(softwareBitmap);
+                                fi.Icon = source;
+                                return;
+                            }
+                        }
+                        catch
+                        {
+                            // fallthrough to generic image icon
+                        }
                     }
                 }
 
@@ -804,10 +854,10 @@ namespace CX_Drop
                 }
                 if (bmpIcon == null)
                 {
-                    // fallback to a generic file icon in package (try 'file.png' or similar)
+                    // fallback to the generic file icon in package
                     try
                     {
-                        var genericUri = new Uri("ms-appx:///Assets/File icon/file.png");
+                        var genericUri = new Uri("ms-appx:///Assets/File icon/other.png");
                         bmpIcon = new BitmapImage(genericUri);
                     }
                     catch
@@ -845,6 +895,10 @@ namespace CX_Drop
                 { ".png", new[]{"image","img","png","photo","picture"} },
                 { ".gif", new[]{"image","img","gif","photo","picture"} },
                 { ".bmp", new[]{"image","img","bmp","photo","picture"} },
+                { ".webp", new[]{"image","img","webp","photo","picture"} },
+                { ".heic", new[]{"image","img","heic","photo","picture"} },
+                { ".heif", new[]{"image","img","heif","photo","picture"} },
+                { ".crf", new[]{"CRF ICON","crf"} },
                 { ".mp3", new[]{"audio","music","mp3"} },
                 { ".wav", new[]{"audio","sound","wav"} },
                 { ".ogg", new[]{"audio","sound","ogg"} },
@@ -929,15 +983,187 @@ namespace CX_Drop
             return ip.Contains("%") ? ip.Replace("%", "%25") : ip;
         }
 
-        private uint? GetTargetIanaInterfaceType()
+        private static bool IsImageFile(string fileName)
         {
+            var ext = Path.GetExtension(fileName ?? string.Empty);
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".heic", ".heif"
+            }.Contains(ext);
+        }
+
+        // UDP "connect" performs a route lookup without sending any packets, so the
+        // socket tells us the source address the OS would use for Internet traffic.
+        private static async Task<string> GetEgressAddressAsync(bool wantIPv6)
+        {
+            try
+            {
+                var remote = new HostName(wantIPv6 ? "2400:3200::1" : "223.5.5.5");
+                using (var socket = new Windows.Networking.Sockets.DatagramSocket())
+                {
+                    var connectTask = socket.ConnectAsync(remote, "53").AsTask();
+                    var completed = await Task.WhenAny(connectTask, Task.Delay(3000));
+                    if (completed != connectTask) return null;
+                    await connectTask;
+                    var local = socket.Information?.LocalAddress?.CanonicalName;
+                    if (string.IsNullOrEmpty(local)) return null;
+                    if (wantIPv6)
+                    {
+                        if (local == "::1" || local.StartsWith("fe80", StringComparison.OrdinalIgnoreCase)) return null;
+                        // Tunnel/VPN pseudo addresses (ULA) are not reachable from other LAN devices.
+                        if (local.StartsWith("fc", StringComparison.OrdinalIgnoreCase) || local.StartsWith("fd", StringComparison.OrdinalIgnoreCase)) return null;
+                    }
+                    else
+                    {
+                        if (local.StartsWith("127.") || local.StartsWith("169.254.")) return null;
+                        if (IsUnreachableIpv4Range(local)) return null;
+                    }
+                    // The address must sit on a real (non-tunnel) adapter to be reachable on the LAN.
+                    if (IsTunnelAddress(local)) return null;
+                    return local;
+                }
+            }
+            catch { return null; }
+        }
+
+        private static bool IsTunnelAddress(string address)
+        {
+            try
+            {
+                foreach (var h in NetworkInformation.GetHostNames())
+                {
+                    if (!string.Equals(h.CanonicalName, address, StringComparison.OrdinalIgnoreCase)) continue;
+                    var na = h.IPInformation?.NetworkAdapter;
+                    if (na == null) return false;
+                    if (na.IanaInterfaceType == 53 || na.IanaInterfaceType == 131) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private ExtendedExecutionSession _backgroundSession;
+
+        private async Task EnterBackgroundModeAsync()
+        {
+            try
+            {
+                if (_backgroundSession == null)
+                {
+                    var session = new ExtendedExecutionSession
+                    {
+                        Reason = ExtendedExecutionReason.Unspecified,
+                        Description = "CX Drop 后台文件服务"
+                    };
+                    session.Revoked += (s, e) =>
+                    {
+                        try { _backgroundSession?.Dispose(); } catch { }
+                        _backgroundSession = null;
+                    };
+                    var result = await session.RequestExtensionAsync();
+                    if (result == ExtendedExecutionResult.Allowed)
+                    {
+                        _backgroundSession = session;
+                    }
+                    else
+                    {
+                        try { session.Dispose(); } catch { }
+                        var dlg = new LegacyDialog { Title = "提示", Content = "系统未允许后台运行，应用将退出。", CloseButtonText = "确定" };
+                        await dlg.ShowAsync();
+                        Application.Current.Exit();
+                        return;
+                    }
+                }
+                MinimizeAppWindow();
+                _ = ShowToastAsync("CX Drop 正在后台运行，可从任务栏恢复窗口。");
+            }
+            catch { }
+        }
+
+        private static void MinimizeAppWindow()
+        {
+            try
+            {
+                IntPtr hwnd = IntPtr.Zero;
+
+                // Prefer the CoreWindow's own HWND, then walk up to the top-level frame.
+                try
+                {
+                    var interop = (ICoreWindowInterop)(object)Window.Current.CoreWindow;
+                    if (interop != null) hwnd = GetAncestor(interop.WindowHandle, 2 /* GA_ROOT */);
+                }
+                catch { }
+
+                // Fallback: locate the top-level application frame window by its display name.
+                if (hwnd == IntPtr.Zero)
+                {
+                    try
+                    {
+                        var title = Package.Current.DisplayName;
+                        hwnd = FindWindow("ApplicationFrameWindow", title);
+                        if (hwnd == IntPtr.Zero) hwnd = FindWindow(null, title);
+                    }
+                    catch { }
+                }
+
+                if (hwnd != IntPtr.Zero) ShowWindow(hwnd, 6); // SW_MINIMIZE
+            }
+            catch { }
+        }
+
+        [ComImport, Guid("45D64A29-A63E-4CB6-B498-5781D298CB4F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        internal interface ICoreWindowInterop
+        {
+            IntPtr WindowHandle { get; }
+            void MessageHandled();
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+        private bool MatchesAdapterType(NetworkAdapter na)
+        {
+            if (na == null) return false;
             switch (_adapterType)
             {
-                case "Ethernet": return 6;
-                case "WiFi": return 71;
-                case "MobileHotspot": return 243;
-                default: return null; // Auto - no filter
+                case "Ethernet": return na.IanaInterfaceType == 6;
+                case "WiFi": return na.IanaInterfaceType == 71;
+                case "MobileHotspot": return na.IanaInterfaceType == 243 || na.IanaInterfaceType == 244;
+                default: return true; // Auto - accept all adapters
             }
+        }
+
+        private static bool IsPrivateIpv4(string ip)
+        {
+            var parts = (ip ?? string.Empty).Split('.');
+            if (parts.Length != 4) return false;
+            if (!int.TryParse(parts[0], out var a) || !int.TryParse(parts[1], out var b)) return false;
+            return a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168);
+        }
+
+        private static bool IsUnreachableIpv4Range(string ip)
+        {
+            var parts = (ip ?? string.Empty).Split('.');
+            if (parts.Length != 4) return false;
+            if (!int.TryParse(parts[0], out var a) || !int.TryParse(parts[1], out var b)) return false;
+            if (a == 0) return true;
+            if (a == 198 && (b == 18 || b == 19)) return true;  // benchmarking / TUN fake range
+            if (a == 100 && b >= 64 && b <= 127) return true;   // CGNAT / Tailscale
+            return false;
+        }
+
+        private static int RankIpv6Address(string ip)
+        {
+            var value = (ip ?? string.Empty).ToLowerInvariant();
+            if (value.StartsWith("fe80")) return 2;                        // link-local
+            if (value.StartsWith("fc") || value.StartsWith("fd")) return 1; // unique local
+            return 0;                                                       // global
         }
 
         private async Task<string> GetLocalIpAsync()
@@ -945,52 +1171,74 @@ namespace CX_Drop
             try
             {
                 var targetType = _useIPv6 ? HostNameType.Ipv6 : HostNameType.Ipv4;
-                uint? targetIana = GetTargetIanaInterfaceType();
+                bool autoMode = string.IsNullOrEmpty(_adapterType) || _adapterType == "Auto";
+
+                // Ask the OS which local address it would use to reach the Internet.
+                // This is the most reliable way to pick a single address when a device
+                // has several (e.g. carriers assigning multiple IPv6 addresses).
+                if (autoMode)
+                {
+                    var egress = await GetEgressAddressAsync(_useIPv6);
+                    if (!string.IsNullOrEmpty(egress)) return egress;
+                }
+
                 var hostnames = await Task.Run(() => NetworkInformation.GetHostNames());
 
-                // Priority order for Auto mode: Ethernet(6) > WiFi(71) > MobileHotspot(243) > any
-                uint[] priorityOrder = { 6, 71, 243 };
-                var candidates = new List<string>();
+                // The adapter that currently owns the default route to the Internet is the best
+                // indicator of the real LAN adapter. Tunnel adapters (VPN / WSL / Tailscale)
+                // report IANA 53 or 131 and are not used as the preferred adapter.
+                Guid? internetAdapterId = null;
+                try
+                {
+                    var na = NetworkInformation.GetInternetConnectionProfile()?.NetworkAdapter;
+                    if (na != null && na.IanaInterfaceType != 53 && na.IanaInterfaceType != 131)
+                        internetAdapterId = na.NetworkAdapterId;
+                }
+                catch { }
+
+                string best = null;
+                int bestAdapterRank = int.MaxValue;
+                int bestAddressRank = int.MaxValue;
 
                 foreach (var h in hostnames)
                 {
-                    if (h.Type != targetType) continue;
-                    var ip = h.CanonicalName;
-                    if (_useIPv6 && ip == "::1") continue;
-                    if (!_useIPv6 && ip.StartsWith("127.")) continue;
+                    if (h == null || h.Type != targetType) continue;
+                    var ip = h.CanonicalName ?? string.Empty;
+                    if (string.IsNullOrEmpty(ip)) continue;
+                    var na = h.IPInformation?.NetworkAdapter;
 
-                    // Only require NetworkAdapter when filtering by a specific type
-                    if (targetIana.HasValue)
+                    // Explicit adapter type chosen in settings
+                    if (!autoMode && !MatchesAdapterType(na)) continue;
+
+                    if (!_useIPv6)
                     {
-                        var na = h.IPInformation?.NetworkAdapter;
-                        if (na == null) continue;
-                        if (na.IanaInterfaceType != targetIana.Value) continue;
+                        if (ip.StartsWith("127.") || ip.StartsWith("169.254.")) continue;
+                        if (IsUnreachableIpv4Range(ip)) continue;
                     }
+                    else if (ip == "::1") continue;
 
-                    candidates.Add(ip);
+                    int adapterRank;
+                    if (na == null) adapterRank = 8;
+                    else if (internetAdapterId.HasValue && na.NetworkAdapterId == internetAdapterId.Value) adapterRank = 0;
+                    else if (na.IanaInterfaceType == 71) adapterRank = 1;   // Wi-Fi
+                    else if (na.IanaInterfaceType == 6) adapterRank = 2;    // Ethernet (may be virtual)
+                    else if (na.IanaInterfaceType == 243 || na.IanaInterfaceType == 244) adapterRank = 3; // mobile hotspot
+                    else if (na.IanaInterfaceType == 53 || na.IanaInterfaceType == 131) adapterRank = 6;  // tunnel
+                    else adapterRank = 4;
+
+                    int addressRank = _useIPv6
+                        ? RankIpv6Address(ip)
+                        : (IsPrivateIpv4(ip) ? 0 : 1);
+
+                    if (adapterRank < bestAdapterRank || (adapterRank == bestAdapterRank && addressRank < bestAddressRank))
+                    {
+                        best = ip;
+                        bestAdapterRank = adapterRank;
+                        bestAddressRank = addressRank;
+                    }
                 }
 
-                candidates = candidates.Distinct().ToList();
-                if (candidates.Count > 0)
-                {
-                    // Auto mode: prefer Ethernet > WiFi > MobileHotspot by IANA type
-                    if (!targetIana.HasValue)
-                    {
-                        foreach (var pri in priorityOrder)
-                        {
-                            foreach (var h in hostnames)
-                            {
-                                if (h.Type != targetType) continue;
-                                var ip = h.CanonicalName;
-                                if ((_useIPv6 && ip == "::1") || (!_useIPv6 && ip.StartsWith("127."))) continue;
-                                var na = h.IPInformation?.NetworkAdapter;
-                                if (na == null) continue;
-                                if (na.IanaInterfaceType == pri) return ip;
-                            }
-                        }
-                    }
-                    return candidates[0];
-                }
+                if (!string.IsNullOrEmpty(best)) return best;
 
                 // Fallback: DNS resolve local hostname
                 try
@@ -1111,7 +1359,7 @@ namespace CX_Drop
                             FileSize = (long)props.Size,
                             UploadTime = DateTimeOffset.Now,
                             FilePath = copy.Path,
-                            IsImage = copy.FileType.ToLower().Contains(".jpg") || copy.FileType.ToLower().Contains(".png") || copy.FileType.ToLower().Contains(".jpeg") || copy.FileType.ToLower().Contains(".gif") || copy.FileType.ToLower().Contains(".bmp"),
+                            IsImage = IsImageFile(copy.Name),
                             Sequence = ++_sequenceCounter
                         };
                         _fileList.Add(item);
@@ -1221,7 +1469,7 @@ namespace CX_Drop
                             FileSize = (long)props.Size,
                             UploadTime = sf.DateCreated,
                             FilePath = sf.Path,
-                            IsImage = sf.FileType.ToLower().Contains(".jpg") || sf.FileType.ToLower().Contains(".png") || sf.FileType.ToLower().Contains(".jpeg") || sf.FileType.ToLower().Contains(".gif") || sf.FileType.ToLower().Contains(".bmp"),
+                            IsImage = IsImageFile(sf.Name),
                             Sequence = ++_sequenceCounter
                         };
                         await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Add(item));
@@ -1654,6 +1902,24 @@ namespace CX_Drop
             {
                 var flyout = new MenuFlyout();
 
+                var mdl2 = new Windows.UI.Xaml.Media.FontFamily("Segoe MDL2 Assets");
+
+                // Open with default app
+                var miOpen = new MenuFlyoutItem { Text = "打开" };
+                miOpen.CommandParameter = item;
+                miOpen.Click += async (ss, ee) => { await OpenFileAsync(item, false); };
+                miOpen.Icon = new FontIcon { Glyph = "\uE8E5", FontFamily = mdl2 };
+                flyout.Items.Add(miOpen);
+
+                // Open with application picker
+                var miOpenWith = new MenuFlyoutItem { Text = "打开方式" };
+                miOpenWith.CommandParameter = item;
+                miOpenWith.Click += async (ss, ee) => { await OpenFileAsync(item, true); };
+                miOpenWith.Icon = new FontIcon { Glyph = "\uE7AC", FontFamily = mdl2 };
+                flyout.Items.Add(miOpenWith);
+
+                flyout.Items.Add(new MenuFlyoutSeparator());
+
                 // Pin/Unpin with glyph icon (Segoe MDL2 Assets U+E718)
                 var miPin = new MenuFlyoutItem { Text = item.IsPinned ? "取消固定" : "固定该文件" };
                 miPin.CommandParameter = item;
@@ -1678,6 +1944,31 @@ namespace CX_Drop
                 flyout.ShowAt(elem);
             }
             catch { }
+        }
+
+        // Open a file with the default app or the "Open with" picker
+        private async Task OpenFileAsync(FileItem item, bool showApplicationPicker)
+        {
+            try
+            {
+                if (item == null) return;
+                var sf = await StorageFile.GetFileFromPathAsync(item.FilePath);
+                var options = new Windows.System.LauncherOptions
+                {
+                    DisplayApplicationPicker = showApplicationPicker
+                };
+                var ok = await Windows.System.Launcher.LaunchFileAsync(sf, options);
+                if (!ok)
+                {
+                    await ShowToastAsync(showApplicationPicker
+                        ? $"找不到可用于打开 {item.FileName} 的应用。"
+                        : $"无法打开 {item.FileName}。");
+                }
+            }
+            catch (Exception ex)
+            {
+                try { await ShowToastAsync($"打开文件 {item.FileName} 时出错：{ex.Message}"); } catch { }
+            }
         }
 
         // Save a single file to user-selected folder

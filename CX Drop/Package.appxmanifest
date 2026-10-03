@@ -1,10 +1,10 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap mp">
-  <Identity Name="CX-Work-CX-Drop-Master-Tea" Publisher="CN=MasterTea" Version="1.5.3.0" />
-  <mp:PhoneIdentity PhoneProductId="f8d7d7cc-316c-4b41-869c-6cc08842ae78" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap mp rescap">
+  <Identity Name="MasterTea.CXDrop" Publisher="CN=7C576B54-71D6-4A98-80B8-0A076ADB9F33" Version="1.5.4.0" />
+  <mp:PhoneIdentity PhoneProductId="77ee6e78-bef0-415d-b56b-7b159667121e" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
   <Properties>
     <DisplayName>CX Drop</DisplayName>
-    <PublisherDisplayName>MasterTea</PublisherDisplayName>
+    <PublisherDisplayName>Master Tea</PublisherDisplayName>
     <Logo>Assets/StoreLogo.png</Logo>
   </Properties>
   <Dependencies>
@@ -53,5 +53,6 @@
     <Capability Name="privateNetworkClientServer" />
     <uap:Capability Name="picturesLibrary" />
     <uap:Capability Name="documentsLibrary" />
+    <rescap:Capability Name="confirmAppClose" />
   </Capabilities>
 </Package>
