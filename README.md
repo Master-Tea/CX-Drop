@@ -2,6 +2,16 @@
 
 软件功能：Windows通用平台（UWP）和其他系统互传文件
 
+## 在Microsoft Store中查看
+<a href="https://apps.microsoft.com/detail/9p1qtzpwjf12?referrer=appbadge&mode=full" target="_blank"  rel="noopener noreferrer">
+	<img src="https://get.microsoft.com/images/zh-cn%20dark.svg" width="200"/>
+</a>
+
+## 直接安装
+<a href="https://get.microsoft.com/installer/download/9p1qtzpwjf12?referrer=appbadge" target="_self" >
+	<img src="https://get.microsoft.com/images/zh-cn%20dark.svg" width="200"/>
+</a>
+
 ## 软件截图
 <img width="122" height="265" alt="image" src="https://github.com/user-attachments/assets/7704bf75-239a-42e6-83e8-ce23eb63e4fc" />
 
