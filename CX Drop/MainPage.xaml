@@ -1,137 +1,63 @@
-﻿    <Page
-    x:Class="CX_Drop.MainPage"
+<Page x:Class="CX_Drop.MainPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:CX_Drop"
-    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-    mc:Ignorable="d"
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
-
-    <Page.BottomAppBar>
-        <CommandBar>
-            <AppBarButton x:Name="SaveSelectedBtn" Icon="Save" Label="保存选中文件" Click="SaveSelectedBtn_Click"/>
-            <AppBarButton x:Name="DeleteSelectedBtn" Icon="Delete" Label="删除选中文件" Click="DeleteSelectedBtn_Click"/>
-            <AppBarButton x:Name="ClearTempBtn" Label="清空临时文件" Click="ClearTempBtn_Click">
-                <AppBarButton.Icon>
-                    <FontIcon Glyph="&#xEA99;" FontFamily="Segoe MDL2 Assets"/>
-                </AppBarButton.Icon>
-            </AppBarButton>
-            <AppBarButton x:Name="SettingsBtn" Icon="Setting" Label="应用程序设置" Click="SettingsBtn_Click"/>
-        </CommandBar>
-    </Page.BottomAppBar>
-
-    <Grid Margin="24">
+    <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/> <!-- header -->
-            <RowDefinition Height="Auto"/> <!-- top buttons -->
-            <RowDefinition Height="*"/>    <!-- listview, fills remaining space -->
+            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-
-        <!-- Header -->
-        <StackPanel Grid.Row="0">
-            <TextBlock x:Name="ServerStatusText" FontSize="18"/>
-            <!-- IP row: QR button fixed before the URL; Grid keeps button visible on all sizes -->
-            <Grid Margin="0,8,0,0" VerticalAlignment="Center">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-
-                <Button x:Name="QrButton" Click="QrButton_Click" Width="40" Height="40" Padding="0" Margin="0,0,4,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" VerticalAlignment="Center" ToolTipService.ToolTip="显示二维码">
-                    <Path x:Name="QrIconPath" Width="24" Height="24" Stretch="None" HorizontalAlignment="Center" VerticalAlignment="Center"
-                          Fill="{Binding Foreground, ElementName=QrButton}"
-                          Data="M3 11h8V3H3v8zm2-6h4v4H5V5zM3 21h8v-8H3v8zm2-6h4v4H5v-4zM13 3v8h8V3h-8zm6 6h-4V5h4v4zM13 13h2v2h-2zM15 15h2v2h-2zM13 17h2v2h-2zM15 19h2v2h-2zM17 17h2v2h-2zM17 13h2v2h-2zM19 15h2v2h-2zM19 19h2v2h-2z"/>
-                </Button>
-
-                <Button x:Name="CopyIpButton" Grid.Column="0" Click="CopyIpButton_Click" Width="40" Height="40" Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Margin="44,0,8,0" VerticalAlignment="Center" ToolTipService.ToolTip="复制IP地址">
-                    <SymbolIcon Symbol="Copy"/>
-                </Button>
-
-                <TextBlock x:Name="ServerUrlText" Grid.Column="1" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-
-                <!-- progress ring to indicate sync/refresh when folder changes -->
-                <ProgressRing x:Name="SyncRing" Grid.Column="2" Width="20" Height="20" VerticalAlignment="Center" HorizontalAlignment="Right" IsActive="False" Visibility="Collapsed"/>
-            </Grid>
-        </StackPanel>
-
-        <!-- Top action buttons (3) -->
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,0" HorizontalAlignment="Left">
-            <Button x:Name="StartStopBtn" Click="StartStopBtn_Click" MinWidth="60" MinHeight="40">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+        <Grid Margin="12,8,8,0">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Button x:Name="StartStopBtn" Click="StartStopBtn_Click" Style="{StaticResource AccentButtonStyle}" MinHeight="44" MinWidth="84" Padding="8,0" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal">
                     <SymbolIcon x:Name="StartStopBtnIcon" Symbol="Play"/>
-                    <TextBlock x:Name="StartStopBtnText" Text="启动" Margin="8,0,0,0"/>
+                    <TextBlock x:Name="StartStopLabel" Text="启动" Margin="6,0,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
             </Button>
-            <Button x:Name="OpenFolderBtn" Click="OpenFolderBtn_Click" MinWidth="120" MinHeight="40" Margin="2,0,0,0">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                    <FontIcon x:Name="OpenFolderBtnIcon" Glyph="&#xED43;" FontFamily="Segoe MDL2 Assets"/>
-                    <TextBlock x:Name="OpenFolderBtnText" Text="资源管理器" Margin="8,0,0,0"/>
-                </StackPanel>
-            </Button>
-            <Button x:Name="AddFileBtn" Click="AddFileBtn_Click" MinWidth="110" MinHeight="40" Margin="2,0,0,0">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                    <FontIcon x:Name="AddFileBtnIcon" Glyph="&#xE8E5;" FontFamily="Segoe MDL2 Assets"/>
-                    <TextBlock x:Name="AddFileBtnText" Text="添加文件" Margin="8,0,0,0"/>
-                </StackPanel>
-            </Button>
-        </StackPanel>
-
-        <!-- File list - flexible height -->
-        <!-- Use Grid instead of StackPanel so the ListView is constrained by the RowDefinition and will show a scrollbar when items exceed available space -->
-        <Grid Grid.Row="2" Margin="0,16,0,0">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-            </Grid.RowDefinitions>
-
-            <!-- Controls above the list: Select All checkbox and Refresh button -->
-            <Grid Grid.Row="0" Margin="0,0,0,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-
-                <CheckBox x:Name="SelectAllCheckbox" Content="全选" VerticalAlignment="Center" IsThreeState="True" Margin="12,0,0,0" Checked="SelectAllCheckbox_Checked" Unchecked="SelectAllCheckbox_Unchecked"/>
-
-                <!-- spacer in middle -->
-                <TextBlock Grid.Column="1" />
-
-                <Button x:Name="RefreshBtn" Grid.Column="2" Click="RefreshBtn_Click" MinWidth="80" MinHeight="28" VerticalAlignment="Center" HorizontalAlignment="Right" ToolTipService.ToolTip="刷新文件列表">
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                        <SymbolIcon Symbol="Refresh"/>
-                        <TextBlock Text="刷新" Margin="8,0,0,0"/>
-                    </StackPanel>
+            <TextBlock x:Name="ServerStatusText" Grid.Column="1" Margin="12,0,4,0" VerticalAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock x:Name="ServerUrlText" Grid.Row="1" Grid.ColumnSpan="3" Visibility="Collapsed" Style="{StaticResource FileMeta}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
+                <Button x:Name="QrButton" Click="QrButton_Click" Style="{StaticResource ExplorerButton}" AutomationProperties.Name="显示二维码" ToolTipService.ToolTip="显示二维码">
+                    <Path Width="24" Height="24" Stretch="None" Fill="{Binding Foreground, ElementName=QrButton}"
+                          Data="M3 11h8V3H3v8zm2-6h4v4H5V5zM3 21h8v-8H3v8zm2-6h4v4H5v-4zM13 3v8h8V3h-8zm6 6h-4V5h4v4zM13 13h2v2h-2zM17 13h2v2h-2zM15 15h2v2h-2zM13 17h2v2h-2zM17 17h4v2h-4zM19 19h2v2h-2z"/>
                 </Button>
-            </Grid>
-
-            <!-- Make sure the ListView stretches to the available Grid space and enables vertical scrolling when needed -->
-            <ListView x:Name="FileListView" Grid.Row="1" SelectionChanged="FileListView_SelectionChanged" Margin="0,0,0,0" SelectionMode="Multiple" RightTapped="FileListView_RightTapped" Holding="FileListView_Holding"
-                      Loaded="FileListView_Loaded" PointerWheelChanged="FileListView_PointerWheelChanged"
-                       VerticalAlignment="Stretch" VerticalContentAlignment="Stretch"
-                       ScrollViewer.VerticalScrollMode="Enabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
-                 <ListView.ItemTemplate>
-                     <DataTemplate>
-                         <Grid Padding="4">
-                             <Grid.ColumnDefinitions>
-                                 <ColumnDefinition Width="48"/>
-                                 <ColumnDefinition Width="*"/>
-                                 <ColumnDefinition Width="Auto"/>
-                             </Grid.ColumnDefinitions>
-                             <Image Width="40" Height="40" Margin="4" Source="{Binding Icon}" Stretch="UniformToFill" Grid.Column="0"/>
-                             <StackPanel Orientation="Vertical" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
-                                 <!-- allow filename to take available width and trim if too long -->
-                                 <TextBlock Text="{Binding DisplayFileName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                 <TextBlock Text="{Binding DisplayMeta}" Foreground="Gray" FontSize="12" VerticalAlignment="Center"/>
-                             </StackPanel>
-                             <TextBlock Grid.Column="2" Text="{Binding DisplayPinText}" VerticalAlignment="Center" Margin="8,0,0,0" FontFamily="Segoe MDL2 Assets" FontSize="16"/>
-                         </Grid>
-                     </DataTemplate>
-                 </ListView.ItemTemplate>
-             </ListView>
+                <Button x:Name="CopyIpButton" Click="CopyIpButton_Click" Style="{StaticResource ExplorerButton}" AutomationProperties.Name="复制地址" ToolTipService.ToolTip="复制地址"><SymbolIcon Symbol="Copy"/></Button>
+            </StackPanel>
         </Grid>
-
-     </Grid>
- </Page>
+        <Grid Grid.Row="1" Margin="12,0,12,0" MinHeight="44">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <CheckBox x:Name="SelectAllCheckbox" Content="全选" IsThreeState="True" Checked="SelectAllCheckbox_Checked" Unchecked="SelectAllCheckbox_Unchecked"/>
+            <ProgressRing Grid.Column="1" x:Name="SyncRing" Width="20" Height="20" IsActive="False" Visibility="Collapsed"/>
+        </Grid>
+        <ListView x:Name="FileListView" Grid.Row="2" SelectionChanged="FileListView_SelectionChanged" SelectionMode="Multiple"
+                  RightTapped="FileListView_RightTapped" Holding="FileListView_Holding" ItemContainerStyle="{StaticResource FileRows}"
+                  Loaded="FileListView_Loaded" PointerWheelChanged="FileListView_PointerWheelChanged" ContainerContentChanging="FileRow_Loading"
+                  ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <Grid Margin="12,6">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="52"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Image Width="40" Height="40" Source="{Binding Icon}" Stretch="UniformToFill" HorizontalAlignment="Left"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding DisplayFileName}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding DisplayMeta}" Style="{StaticResource FileMeta}"/>
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="{Binding DisplayPinText}" VerticalAlignment="Center" Margin="4,0,0,0" FontFamily="Segoe MDL2 Assets"/>
+                    </Grid>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+        <CommandBar Grid.Row="3" x:Name="MainCommands" Style="{StaticResource ExplorerCommands}">
+            <AppBarButton Style="{StaticResource ExplorerCommand}" Icon="Add" Label="添加文件" Click="AddFileBtn_Click"/>
+            <AppBarButton Style="{StaticResource ExplorerCommand}" Icon="Folder" Label="文件夹" Click="OpenFolderBtn_Click"/>
+            <AppBarButton Style="{StaticResource ExplorerCommand}" x:Name="NearbyBtn" Icon="Send" Label="快速发送" Click="NearbyBtn_Click" IsEnabled="False"/>
+            <CommandBar.SecondaryCommands>
+                <AppBarButton Label="保存选中文件" Click="SaveSelectedBtn_Click"/>
+                <AppBarButton Label="删除选中文件" Click="DeleteSelectedBtn_Click"/>
+                <AppBarButton Label="清空临时文件" Click="ClearTempBtn_Click"/>
+            </CommandBar.SecondaryCommands>
+        </CommandBar>
+    </Grid>
+</Page>

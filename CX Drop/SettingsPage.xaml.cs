@@ -1,502 +1,221 @@
-using Windows.UI.Xaml.Controls;
-using Windows.Storage;
-using Windows.UI.Xaml;
-using Windows.Foundation;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
+using Windows.ApplicationModel;
 using Windows.Networking;
 using Windows.Networking.Connectivity;
-using Windows.UI.Core;
-using Windows.UI.Xaml.Navigation;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.System.Profile;
-using Windows.ApplicationModel;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Navigation;
 using CX_Drop.Helpers;
 
 namespace CX_Drop
 {
     public sealed partial class SettingsPage : Page
     {
-        // default values
-        private const string DefaultPort = "8080";
-        private const string DefaultIPMode = "IPv4";
-        private const string DefaultAdapterType = "Auto";
-        private const string DefaultSizeLimitMB = "100";
-        private const int DefaultTileSpeed = 2; // 0=slow,1=medium,2=fast (default fast)
-        private const bool DefaultTileEnabled = true;
-        private const bool DefaultCloseToBackground = false;
-
-        // defaults for scheduling
-        private static readonly TimeSpan DefaultStartTime = TimeSpan.FromHours(8); // 08:00
-        private static readonly TimeSpan DefaultEndTime = TimeSpan.FromHours(22); // 22:00
-        private const bool DefaultAutoSchedule = false;
-        private const bool DefaultAutoStop = false;
-        private const int DefaultAutoStopValue = 2;
-        private const string DefaultAutoStopUnit = "Сʱ"; // either "����" or "Сʱ"
+        private TimeSpan start, end;
+        private Dictionary<string, string> addresses;
+        private bool active;
 
         public SettingsPage()
         {
-            this.InitializeComponent();
-            LoadSettings();
-            _ = LoadTempFolderPathAsync();
-            LoadApplicationInfo();
+            InitializeComponent();
+            LoadSettings(false);
+            TileEnabledToggle.Toggled += (s, e) =>
+            {
+                UpdateFields();
+                ApplicationData.Current.LocalSettings.Values["TileEnabled"] = TileEnabledToggle.IsOn.ToString();
+                AppShell.Current?.ApplyTile(TileEnabledToggle.IsOn);
+            };
+            AutoScheduleToggle.Toggled += (s, e) => UpdateFields();
+            AutoStopToggle.Toggled += (s, e) => UpdateFields();
+            IPModeCombo.SelectionChanged += (s, e) => ShowAddress();
+            AdapterTypeCombo.SelectionChanged += (s, e) => ShowAddress();
+            var id = Package.Current.Id;
+            var version = id.Version;
+            AppVersionText.Text = $"客户端版本：{version.Major}.{version.Minor}.{version.Build}.{version.Revision}";
+            var system = AnalyticsInfo.VersionInfo;
+            ulong.TryParse(system.DeviceFamilyVersion, out var v);
+            SystemInfoText.Text = $"{system.DeviceFamily}  {v >> 48}.{(v >> 32) & 65535}.{(v >> 16) & 65535}.{v & 65535}  ·  {id.Architecture}";
         }
 
-        protected override void OnNavigatedTo(NavigationEventArgs e)
+        protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
-            SystemNavigationManager.GetForCurrentView().BackRequested += OnBackRequested;
             base.OnNavigatedTo(e);
+            active = true;
+            // Do the full adapter enumeration off the UI thread. The controls
+            // stay in place: only the selected address label is updated.
+            var network = Task.Run<Dictionary<string, string>>(() => ReadAddresses());
+            await LoadPathAsync();
+            addresses = await network;
+            if (active) ShowAddress();
         }
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
-            SystemNavigationManager.GetForCurrentView().BackRequested -= OnBackRequested;
+            active = false;
             base.OnNavigatedFrom(e);
         }
 
-        private void OnBackRequested(object sender, BackRequestedEventArgs e)
+        private static Dictionary<string, string> ReadAddresses()
         {
-            e.Handled = true;
-            Back_Click(null, null);
-        }
-#pragma warning disable CS1998 // async method lacks await
-        private async void LoadSettings()
-#pragma warning restore CS1998
-        {
-            var local = ApplicationData.Current.LocalSettings;
-            // controls may not be strongly-typed here at compile time in generated partial class for some targets;
-            // use FindName to access them dynamically to avoid compiler errors when generated fields aren't present.
-            var portBox = this.FindName("PortBox") as TextBox;
-            var sizeBox = this.FindName("SizeLimitBox") as TextBox;
-            var tileSlider = this.FindName("TileSpeedSlider") as Slider;
-
-            if (portBox != null) portBox.Text = (local.Values["Port"] ?? DefaultPort).ToString();
-            if (sizeBox != null) sizeBox.Text = (local.Values["SizeLimitMB"] ?? DefaultSizeLimitMB).ToString();
-
-            var ipModeCombo = this.FindName("IPModeCombo") as ComboBox;
-            if (ipModeCombo != null)
-            {
-                var mode = (local.Values["IPMode"] ?? DefaultIPMode).ToString();
-                ipModeCombo.SelectedIndex = (mode == "IPv6") ? 1 : 0;
-            }
-
-            // Populate adapter type combo with detected adapters
+            var values = new Dictionary<string, string>();
             try
             {
-                var adapterCombo = this.FindName("AdapterTypeCombo") as ComboBox;
-                if (adapterCombo != null)
+                foreach (var host in NetworkInformation.GetHostNames())
                 {
-                    string savedKey = (local.Values["AdapterType"] ?? DefaultAdapterType).ToString();
-
-                    // Build list of detected adapter types
-                    var items = new List<ComboBoxItem>();
-                    items.Add(new ComboBoxItem { Content = "自动", Tag = "Auto" });
-
-                    bool displayIPv6 = (local.Values["IPMode"] ?? DefaultIPMode).ToString() == "IPv6";
-                    var hostnames = await Task.Run(() => NetworkInformation.GetHostNames());
-                    var seenTypes = new HashSet<uint>();
-
-                    // Scan both IPv4 and IPv6 hostnames so all adapters appear regardless of current IP mode
-                    foreach (var h in hostnames)
-                    {
-                        if (h.Type != HostNameType.Ipv4 && h.Type != HostNameType.Ipv6) continue;
-                        var na = h.IPInformation?.NetworkAdapter;
-                        if (na == null) continue;
-                        uint iana = na.IanaInterfaceType;
-                        if (seenTypes.Contains(iana)) continue;
-                        seenTypes.Add(iana);
-
-                        string typeName;
-                        string key;
-                        if (iana == 71) { typeName = "Wi-Fi"; key = "WiFi"; }
-                        else if (iana == 243 || iana == 244) { typeName = "移动热点"; key = "MobileHotspot"; }
-                        else if (iana == 6) { typeName = "以太网"; key = "Ethernet"; }
-                        else continue;
-
-                        // Use the first non-loopback IP of the current IP mode for display
-                        var displayIp = hostnames.FirstOrDefault(x =>
-                            x.Type == (displayIPv6 ? HostNameType.Ipv6 : HostNameType.Ipv4) &&
-                            x.IPInformation?.NetworkAdapter?.IanaInterfaceType == iana &&
-                            x.CanonicalName != (displayIPv6 ? "::1" : "127.0.0.1"))?.CanonicalName ?? string.Empty;
-
-                        var item = new ComboBoxItem
-                        {
-                            Content = string.IsNullOrEmpty(displayIp) ? typeName : $"{typeName} - {displayIp}",
-                            Tag = key
-                        };
-                        items.Add(item);
-                    }
-
-                    adapterCombo.Items.Clear();
-                    foreach (var item in items) adapterCombo.Items.Add(item);
-
-                    // Restore saved selection
-                    for (int i = 0; i < adapterCombo.Items.Count; i++)
-                    {
-                        if ((adapterCombo.Items[i] as ComboBoxItem)?.Tag?.ToString() == savedKey)
-                        { adapterCombo.SelectedIndex = i; break; }
-                    }
-                    if (adapterCombo.SelectedIndex < 0) adapterCombo.SelectedIndex = 0;
+                    if (host.Type != HostNameType.Ipv4 && host.Type != HostNameType.Ipv6) continue;
+                    var type = host.IPInformation?.NetworkAdapter?.IanaInterfaceType;
+                    string key = type == 71 ? "WiFi" : type == 6 ? "Ethernet" : type == 243 || type == 244 ? "MobileHotspot" : null;
+                    if (key == null) continue;
+                    key += host.Type == HostNameType.Ipv6 ? "6" : "4";
+                    if (!values.ContainsKey(key)) values.Add(key, host.CanonicalName);
                 }
             }
-            catch { }
-
-            int speed = DefaultTileSpeed;
-            try { if (local.Values.ContainsKey("TileSpeed")) speed = int.Parse(local.Values["TileSpeed"].ToString()); } catch { }
-            if (speed < 0 || speed > 2) speed = DefaultTileSpeed;
-            if (tileSlider != null) tileSlider.Value = speed;
-
-            bool tileEnabled = DefaultTileEnabled;
-            try { if (local.Values.ContainsKey("TileEnabled")) bool.TryParse(local.Values["TileEnabled"]?.ToString(), out tileEnabled); } catch { }
-            var tileEnabledToggle = this.FindName("TileEnabledToggle") as ToggleSwitch;
-            if (tileEnabledToggle != null) tileEnabledToggle.IsOn = tileEnabled;
-            if (tileSlider != null) tileSlider.IsEnabled = tileEnabled;
-            var pinTileButton = this.FindName("PinTileButton") as Button;
-            if (pinTileButton != null) pinTileButton.IsEnabled = tileEnabled;
-
-            bool closeToBackground = DefaultCloseToBackground;
-            try { if (local.Values.ContainsKey("CloseToBackground")) bool.TryParse(local.Values["CloseToBackground"]?.ToString(), out closeToBackground); } catch { }
-            var closeBgToggle = this.FindName("CloseToBackgroundToggle") as ToggleSwitch;
-            if (closeBgToggle != null) closeBgToggle.IsOn = closeToBackground;
-
-            // load scheduling settings
-            try
-            {
-                bool autoSched = DefaultAutoSchedule;
-                if (local.Values.ContainsKey("AutoSchedule")) bool.TryParse(local.Values["AutoSchedule"]?.ToString(), out autoSched);
-                var autoSchedToggle = this.FindName("AutoScheduleToggle") as ToggleSwitch;
-                if (autoSchedToggle != null) autoSchedToggle.IsOn = autoSched;
-
-                TimeSpan st = DefaultStartTime;
-                TimeSpan et = DefaultEndTime;
-                if (local.Values.ContainsKey("AutoScheduleStart")) TimeSpan.TryParse(local.Values["AutoScheduleStart"].ToString(), out st);
-                if (local.Values.ContainsKey("AutoScheduleEnd")) TimeSpan.TryParse(local.Values["AutoScheduleEnd"].ToString(), out et);
-                var startPicker = this.FindName("StartTimePicker") as TimePicker;
-                var endPicker = this.FindName("EndTimePicker") as TimePicker;
-                if (startPicker != null) startPicker.Time = new TimeSpan(st.Hours, st.Minutes, 0);
-                if (endPicker != null) endPicker.Time = new TimeSpan(et.Hours, et.Minutes, 0);
-
-                bool autoStop = DefaultAutoStop;
-                if (local.Values.ContainsKey("AutoStopEnabled")) bool.TryParse(local.Values["AutoStopEnabled"]?.ToString(), out autoStop);
-                var autoStopToggle = this.FindName("AutoStopToggle") as ToggleSwitch;
-                if (autoStopToggle != null) autoStopToggle.IsOn = autoStop;
-
-                int autoStopVal = DefaultAutoStopValue;
-                if (local.Values.ContainsKey("AutoStopValue")) int.TryParse(local.Values["AutoStopValue"]?.ToString(), out autoStopVal);
-                var autoStopBox = this.FindName("AutoStopValueBox") as TextBox;
-                if (autoStopBox != null) autoStopBox.Text = autoStopVal.ToString();
-
-                string unit = DefaultAutoStopUnit;
-                if (local.Values.ContainsKey("AutoStopUnit")) unit = local.Values["AutoStopUnit"]?.ToString() ?? unit;
-                var unitCombo = this.FindName("AutoStopUnitCombo") as ComboBox;
-                if (unitCombo != null) unitCombo.SelectedIndex = (unit == "Сʱ") ? 1 : 0;
-            }
-            catch { }
+            catch { /* The adapter picker also works when offline. */ }
+            return values;
         }
 
-        private void TileEnabled_Toggled(object sender, RoutedEventArgs e)
+        private void ShowAddress()
         {
-            var toggle = sender as ToggleSwitch;
-            if (toggle == null) return;
-            bool enabled = toggle.IsOn;
-
-            var tileSlider = this.FindName("TileSpeedSlider") as Slider;
-            if (tileSlider != null) tileSlider.IsEnabled = enabled;
-
-            // Save setting immediately
-            var local = ApplicationData.Current.LocalSettings;
-            local.Values["TileEnabled"] = enabled.ToString();
-
-            // Apply immediately to MainPage
-            try
-            {
-                if (Window.Current.Content is Frame frame && frame.Content != null)
-                {
-                    var target = frame.Content;
-                    if (!enabled)
-                    {
-                        // Disable: clear tile content immediately
-                        var clearMethod = target.GetType().GetMethod("ClearTileContent", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                        clearMethod?.Invoke(target, null);
-                    }
-                    else
-                    {
-                        // Enable: trigger tile update immediately
-                        var updateMethod = target.GetType().GetMethod("ScheduleTileUpdate", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                        updateMethod?.Invoke(target, null);
-                    }
-                }
-            }
-            catch { }
+            string key = (AdapterTypeCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+            if (addresses == null || key == null || key == "Auto") { AdapterHint.Visibility = Visibility.Collapsed; return; }
+            AdapterHint.Text = addresses.TryGetValue(key + (IPModeCombo.SelectedIndex == 1 ? "6" : "4"), out var ip) ? ip : "当前没有可用地址";
+            AdapterHint.Visibility = Visibility.Visible;
         }
 
-        private async Task LoadTempFolderPathAsync()
+        private static TimeSpan Clock(string value, int fallback)
         {
-            var pathBox = this.FindName("TempFolderPathBox") as TextBox;
-            if (pathBox == null)
-                return;
-
-            try
-            {
-                pathBox.Text = (await FileHelper.GetTempFolderAsync()).Path;
-            }
-            catch
-            {
-                pathBox.Text = "无法访问当前临时文件夹";
-            }
+            return TimeSpan.TryParse(value, out var t) && t >= TimeSpan.Zero && t < TimeSpan.FromDays(1)
+                ? new TimeSpan(t.Hours, t.Minutes, 0) : TimeSpan.FromHours(fallback);
         }
 
-        private void LoadApplicationInfo()
+        private void LoadSettings(bool defaults)
         {
-            var versionText = this.FindName("AppVersionText") as TextBlock;
-            var systemInfoText = this.FindName("SystemInfoText") as TextBlock;
-            var version = Package.Current.Id.Version;
+            var store = ApplicationData.Current.LocalSettings.Values;
+            string Read(string key, string fallback) => !defaults && store.ContainsKey(key) ? store[key]?.ToString() ?? fallback : fallback;
+            bool Enabled(string key, bool fallback = false) => bool.TryParse(Read(key, fallback.ToString()), out var value) && value;
+            PortBox.Text = Read("Port", "8080");
+            SizeLimitBox.Text = Read("SizeLimitMB", "100");
+            IPModeCombo.SelectedIndex = Read("IPMode", "IPv4") == "IPv6" ? 1 : 0;
+            var keyName = Read("AdapterType", "Auto");
+            AdapterTypeCombo.SelectedItem = AdapterTypeCombo.Items.OfType<ComboBoxItem>().FirstOrDefault(c => (string)c.Tag == keyName) ?? AdapterTypeCombo.Items[0];
+            TileSpeed.SelectedIndex = int.TryParse(Read("TileSpeed", "2"), out var speed) && speed >= 0 && speed <= 2 ? speed : 2;
+            TileEnabledToggle.IsOn = Enabled("TileEnabled", true);
+            CloseToBackgroundToggle.IsOn = Enabled("CloseToBackground");
+            AutoScheduleToggle.IsOn = Enabled("AutoSchedule");
+            AutoStopToggle.IsOn = Enabled("AutoStopEnabled");
+            start = Clock(Read("AutoScheduleStart", "08:00"), 8);
+            end = Clock(Read("AutoScheduleEnd", "22:00"), 22);
+            AutoStopValueBox.Text = Read("AutoStopValue", "2");
+            string unit = Read("AutoStopUnit", "小时");
+            AutoStopUnitCombo.SelectedIndex = unit == "小时" || unit == "Сʱ" ? 1 : 0;
+            UpdateFields();
+        }
 
-            if (versionText != null)
-                versionText.Text = $"客户端版本：{version.Major}.{version.Minor}.{version.Build}.{version.Revision}";
+        private void UpdateFields()
+        {
+            TileSpeed.Visibility = TileEnabledToggle.IsOn ? Visibility.Visible : Visibility.Collapsed;
+            DurationFields.Visibility = AutoStopToggle.IsOn ? Visibility.Visible : Visibility.Collapsed;
+            ScheduleFields.Visibility = AutoScheduleToggle.IsOn ? Visibility.Visible : Visibility.Collapsed;
+            StartTime.Content = $"{start.Hours:D2}:{start.Minutes:D2}";
+            EndTime.Content = $"{end.Hours:D2}:{end.Minutes:D2}";
+        }
 
-            if (systemInfoText != null)
-            {
-                var deviceFamily = AnalyticsInfo.VersionInfo.DeviceFamily;
-                var deviceFamilyVersion = AnalyticsInfo.VersionInfo.DeviceFamilyVersion;
-                ulong versionNumber;
-                if (ulong.TryParse(deviceFamilyVersion, out versionNumber))
-                {
-                    var major = (versionNumber >> 48) & 0xFFFF;
-                    var minor = (versionNumber >> 32) & 0xFFFF;
-                    var build = (versionNumber >> 16) & 0xFFFF;
-                    var revision = versionNumber & 0xFFFF;
-                    systemInfoText.Text = $"系统信息：{deviceFamily} {major}.{minor}.{build}.{revision}，应用架构：{Package.Current.Id.Architecture}";
-                }
-                else
-                {
-                    systemInfoText.Text = $"系统信息：{deviceFamily}，应用架构：{Package.Current.Id.Architecture}";
-                }
-            }
+        private async void Time_Click(object sender, RoutedEventArgs e)
+        {
+            bool first = sender == StartTime;
+            var picker = new TimePickerFlyout { ClockIdentifier = "24HourClock", Time = first ? start : end };
+            var result = await picker.ShowAtAsync((FrameworkElement)sender);
+            if (!result.HasValue || !active) return;
+            if (first) start = result.Value; else end = result.Value;
+            UpdateFields();
+        }
+
+        private async Task LoadPathAsync()
+        {
+            try { TempFolderPathBox.Text = (await FileHelper.GetTempFolderAsync()).Path; }
+            catch { TempFolderPathBox.Text = "无法访问当前临时文件夹"; }
         }
 
         private async void SelectTempFolder_Click(object sender, RoutedEventArgs e)
         {
-            var picker = new FolderPicker();
-            picker.FileTypeFilter.Add("*");
-            var folder = await picker.PickSingleFolderAsync();
-            if (folder == null)
-                return;
-
             try
             {
+                var picker = new FolderPicker();
+                picker.FileTypeFilter.Add("*");
+                var folder = await picker.PickSingleFolderAsync();
+                if (folder == null || !active) return;
                 await FileHelper.SetTempFolderAsync(folder);
-                await LoadTempFolderPathAsync();
+                await LoadPathAsync();
             }
-            catch (Exception ex)
-            {
-                await new LegacyDialog
-                {
-                    Title = "无法更改临时文件路径",
-                    Content = ex.Message,
-                    CloseButtonText = "确定"
-                }.ShowAsync();
-            }
+            catch (Exception ex) { await FolderError(ex); }
+        }
+
+        private async Task FolderError(Exception ex)
+        {
+            await new LegacyDialog { Title = "无法更改临时文件夹", Content = ex.Message, CloseButtonText = "确定" }.ShowAsync();
         }
 
         private async void RestoreDefaultTempFolder_Click(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                await FileHelper.RestoreDefaultTempFolderAsync();
-                await LoadTempFolderPathAsync();
-            }
-            catch (Exception ex)
-            {
-                await new LegacyDialog
-                {
-                    Title = "无法恢复默认临时文件路径",
-                    Content = ex.Message,
-                    CloseButtonText = "确定"
-                }.ShowAsync();
-            }
+            try { await FileHelper.RestoreDefaultTempFolderAsync(); await LoadPathAsync(); }
+            catch (Exception ex) { await FolderError(ex); }
         }
 
         private void Save_Click(object sender, RoutedEventArgs e)
         {
-            var local = ApplicationData.Current.LocalSettings;
-            var portBox = this.FindName("PortBox") as TextBox;
-            var sizeBox = this.FindName("SizeLimitBox") as TextBox;
-            var tileSlider = this.FindName("TileSpeedSlider") as Slider;
+            if (!int.TryParse(PortBox.Text, out var port) || port < 1 || port > 65535) { Invalid(PortBox, "端口应为 1–65535"); return; }
+            if (!int.TryParse(SizeLimitBox.Text, out var mb) || mb < 0) { Invalid(SizeLimitBox, "请输入非负整数"); return; }
+            if ((!int.TryParse(AutoStopValueBox.Text, out var duration) || duration <= 0) && AutoStopToggle.IsOn)
+            { Invalid(AutoStopValueBox, "请输入正整数时长"); return; }
+            var store = ApplicationData.Current.LocalSettings.Values;
+            store["Port"] = port.ToString();
+            store["SizeLimitMB"] = mb.ToString();
+            store["IPMode"] = IPModeCombo.SelectedIndex == 1 ? "IPv6" : "IPv4";
+            store["AdapterType"] = (AdapterTypeCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "Auto";
+            store["TileSpeed"] = TileSpeed.SelectedIndex.ToString();
+            store["TileFreqPct"] = TileSpeed.SelectedIndex == 0 ? "30" : TileSpeed.SelectedIndex == 1 ? "60" : "120";
+            store["TileEnabled"] = TileEnabledToggle.IsOn.ToString();
+            store["CloseToBackground"] = CloseToBackgroundToggle.IsOn.ToString();
+            store["AutoSchedule"] = AutoScheduleToggle.IsOn.ToString();
+            store["AutoScheduleStart"] = start.ToString();
+            store["AutoScheduleEnd"] = end.ToString();
+            store["AutoStopEnabled"] = AutoStopToggle.IsOn.ToString();
+            store["AutoStopValue"] = duration > 0 ? duration.ToString() : "2";
+            store["AutoStopUnit"] = AutoStopUnitCombo.SelectedIndex == 1 ? "小时" : "分钟";
+            SaveHint.Text = "已保存";
+        }
 
-            if (portBox != null) local.Values["Port"] = portBox.Text;
-            if (sizeBox != null) local.Values["SizeLimitMB"] = sizeBox.Text;
-
-            var ipModeCombo = this.FindName("IPModeCombo") as ComboBox;
-            if (ipModeCombo != null)
-            {
-                var item = ipModeCombo.SelectedItem as ComboBoxItem;
-                local.Values["IPMode"] = item?.Content?.ToString() ?? DefaultIPMode;
-            }
-
-            var adapterCombo = this.FindName("AdapterTypeCombo") as ComboBox;
-            if (adapterCombo != null)
-            {
-                var item = adapterCombo.SelectedItem as ComboBoxItem;
-                local.Values["AdapterType"] = item?.Tag?.ToString() ?? DefaultAdapterType;
-            }
-
-            int speed = tileSlider != null ? (int)tileSlider.Value : DefaultTileSpeed; // 0/1/2
-            local.Values["TileSpeed"] = speed.ToString();
-            // map speed to pct used by MainPage: slow=30, medium=60, fast=120
-            int pct = 60;
-            switch (speed)
-            {
-                case 0: pct = 30; break; // slow
-                case 1: pct = 60; break; // medium
-                case 2: pct = 120; break; // fast
-            }
-            local.Values["TileFreqPct"] = pct.ToString();
-
-            var tileEnabledToggle = this.FindName("TileEnabledToggle") as ToggleSwitch;
-            if (tileEnabledToggle != null) local.Values["TileEnabled"] = tileEnabledToggle.IsOn.ToString();
-
-            var closeBgToggle = this.FindName("CloseToBackgroundToggle") as ToggleSwitch;
-            if (closeBgToggle != null) local.Values["CloseToBackground"] = closeBgToggle.IsOn.ToString();
-
-            // save scheduling settings
-            try
-            {
-                var autoSchedToggle = this.FindName("AutoScheduleToggle") as ToggleSwitch;
-                var startPicker = this.FindName("StartTimePicker") as TimePicker;
-                var endPicker = this.FindName("EndTimePicker") as TimePicker;
-                var autoStopToggle = this.FindName("AutoStopToggle") as ToggleSwitch;
-                var autoStopBox = this.FindName("AutoStopValueBox") as TextBox;
-                var unitCombo = this.FindName("AutoStopUnitCombo") as ComboBox;
-
-                if (autoSchedToggle != null) local.Values["AutoSchedule"] = autoSchedToggle.IsOn.ToString();
-                if (startPicker != null) local.Values["AutoScheduleStart"] = startPicker.Time.ToString();
-                if (endPicker != null) local.Values["AutoScheduleEnd"] = endPicker.Time.ToString();
-                if (autoStopToggle != null) local.Values["AutoStopEnabled"] = autoStopToggle.IsOn.ToString();
-                int val = 0; if (autoStopBox != null) int.TryParse(autoStopBox.Text, out val);
-                local.Values["AutoStopValue"] = val.ToString();
-                var unit = "����";
-                if (unitCombo != null) unit = (unitCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? unit;
-                local.Values["AutoStopUnit"] = unit;
-            }
-            catch { }
-
-            // apply immediately if MainPage is active via reflection to avoid direct compile-time dependency
-            try
-            {
-                if (Window.Current.Content is Frame frame && frame.Content != null)
-                {
-                    var target = frame.Content;
-                    var method = target.GetType().GetMethod("ApplyScheduleSettingsFromStorage", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                    if (method != null)
-                    {
-                        var taskObj = method.Invoke(target, null) as Task;
-                        // fire-and-forget
-                    }
-                }
-            }
-            catch { }
+        private void Invalid(TextBox box, string message)
+        {
+            SaveHint.Text = message;
+            box.Focus(FocusState.Programmatic);
+            box.SelectAll();
         }
 
         private void Back_Click(object sender, RoutedEventArgs e)
         {
-            if (this.Frame != null && this.Frame.CanGoBack)
-            {
-                this.Frame.GoBack();
-            }
-            else
-            {
-                this.Frame.Navigate(typeof(MainPage));
-            }
+            if (Frame.CanGoBack) Frame.GoBack();
+            else AppShell.Current?.ShowHttp();
         }
 
         private async void RestoreDefaults_Click(object sender, RoutedEventArgs e)
         {
-            var confirmDialog = new LegacyDialog
-            {
-                Title = "确认恢复默认值",
-                Content = "确定要恢复所有设置为默认值吗？此操作将覆盖当前设置。",
-                PrimaryButtonText = "确定",
-                CloseButtonText = "取消"
-            };
-            var result = await confirmDialog.ShowAsync();
-            if (result != LegacyDialogResult.Primary)
-                return;
-
-            // set UI to defaults
-            var portBox = this.FindName("PortBox") as TextBox;
-            var sizeBox = this.FindName("SizeLimitBox") as TextBox;
-            var tileSlider = this.FindName("TileSpeedSlider") as Slider;
-            var autoSchedToggle = this.FindName("AutoScheduleToggle") as ToggleSwitch;
-            var startPicker = this.FindName("StartTimePicker") as TimePicker;
-            var endPicker = this.FindName("EndTimePicker") as TimePicker;
-            var autoStopToggle = this.FindName("AutoStopToggle") as ToggleSwitch;
-            var autoStopBox = this.FindName("AutoStopValueBox") as TextBox;
-            var unitCombo = this.FindName("AutoStopUnitCombo") as ComboBox;
-
-            if (portBox != null) portBox.Text = DefaultPort;
-            if (sizeBox != null) sizeBox.Text = DefaultSizeLimitMB;
-            var ipModeCombo = this.FindName("IPModeCombo") as ComboBox;
-            if (ipModeCombo != null) ipModeCombo.SelectedIndex = 0;
-            var adapterCombo = this.FindName("AdapterTypeCombo") as ComboBox;
-            if (adapterCombo != null && adapterCombo.Items.Count > 0) adapterCombo.SelectedIndex = 0;
-            if (tileSlider != null) { tileSlider.Value = DefaultTileSpeed; tileSlider.IsEnabled = DefaultTileEnabled; }
-            var tileEnabledToggle = this.FindName("TileEnabledToggle") as ToggleSwitch;
-            if (tileEnabledToggle != null) tileEnabledToggle.IsOn = DefaultTileEnabled;
-            var pinTileButton = this.FindName("PinTileButton") as Button;
-            if (pinTileButton != null) pinTileButton.IsEnabled = DefaultTileEnabled;
-            var closeBgToggle = this.FindName("CloseToBackgroundToggle") as ToggleSwitch;
-            if (closeBgToggle != null) closeBgToggle.IsOn = DefaultCloseToBackground;
-
-            if (autoSchedToggle != null) autoSchedToggle.IsOn = DefaultAutoSchedule;
-            if (startPicker != null) startPicker.Time = new TimeSpan(DefaultStartTime.Hours, DefaultStartTime.Minutes, 0);
-            if (endPicker != null) endPicker.Time = new TimeSpan(DefaultEndTime.Hours, DefaultEndTime.Minutes, 0);
-            if (autoStopToggle != null) autoStopToggle.IsOn = DefaultAutoStop;
-            if (autoStopBox != null) autoStopBox.Text = DefaultAutoStopValue.ToString();
-            if (unitCombo != null) unitCombo.SelectedIndex = (DefaultAutoStopUnit == "Сʱ") ? 1 : 0;
-
-            // persist defaults
-            var local = ApplicationData.Current.LocalSettings;
-            local.Values["Port"] = DefaultPort;
-            local.Values["SizeLimitMB"] = DefaultSizeLimitMB;
-            local.Values["IPMode"] = DefaultIPMode;
-            local.Values["AdapterType"] = DefaultAdapterType;
-            local.Values["TileSpeed"] = DefaultTileSpeed.ToString();
-            local.Values["TileFreqPct"] = "120"; // fast
-            local.Values["TileEnabled"] = DefaultTileEnabled.ToString();
-            local.Values["CloseToBackground"] = DefaultCloseToBackground.ToString();
-
-            local.Values["AutoSchedule"] = DefaultAutoSchedule.ToString();
-            local.Values["AutoScheduleStart"] = DefaultStartTime.ToString();
-            local.Values["AutoScheduleEnd"] = DefaultEndTime.ToString();
-            local.Values["AutoStopEnabled"] = DefaultAutoStop.ToString();
-            local.Values["AutoStopValue"] = DefaultAutoStopValue.ToString();
-            local.Values["AutoStopUnit"] = DefaultAutoStopUnit;
-
+            var confirm = new LegacyDialog { Title = "恢复默认设置？", Content = "此操作将覆盖当前设置并恢复默认临时文件夹。", PrimaryButtonText = "恢复", CloseButtonText = "取消" };
+            if (await confirm.ShowAsync() != LegacyDialogResult.Primary || !active) return;
             try
             {
                 await FileHelper.RestoreDefaultTempFolderAsync();
-                await LoadTempFolderPathAsync();
+                await LoadPathAsync();
+                LoadSettings(true);
+                Save_Click(sender, e);
             }
-            catch { }
-
-            // apply immediately if MainPage is active via reflection
-            try
-            {
-                if (Window.Current.Content is Frame frame && frame.Content != null)
-                {
-                    var target = frame.Content;
-                    var method = target.GetType().GetMethod("ApplyScheduleSettingsFromStorage", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                    if (method != null)
-                    {
-                        var taskObj = method.Invoke(target, null) as Task;
-                    }
-                }
-            }
-            catch { }
+            catch (Exception ex) { await FolderError(ex); }
         }
     }
 }

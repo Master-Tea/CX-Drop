@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.ObjectModel;
 using System.Linq;
 using Windows.UI.Xaml;
@@ -48,9 +48,6 @@ namespace CX_Drop
         private string _password = "";
         private bool _useIPv6 = false;
         private string _adapterType = "Auto";
-
-        // cache available icon files from package
-        private static List<StorageFile> _availableIconFiles;
 
         // monitoring fields
         private StorageFolder _tempFolder;
@@ -106,21 +103,19 @@ namespace CX_Drop
                 };
             }
             catch { }
+            // A single HTTP page owns the server, file watcher and scheduler.
+            NavigationCacheMode = NavigationCacheMode.Required;
+            FileListView.SelectionChanged += (s, e) => NearbyBtn.IsEnabled = FileListView.SelectedItems.Count > 0;
             FileListView.ItemsSource = _fileList;
             FileListView.SelectionMode = ListViewSelectionMode.Multiple;
             _fileList.CollectionChanged += FileList_CollectionChanged;
             // ensure the SelectAll checkbox supports indeterminate state
             try { SelectAllCheckbox.IsThreeState = true; } catch { }
-            // start loading icon files in background
-            _ = LoadAvailableIconFilesAsync();
             LoadSettings();
             // load any existing files from temp folder into the in-app list
             _ = LoadTempFilesAsync();
             // start monitoring temp folder for real-time changes
             _ = StartMonitoringTempFolderAsync();
-
-            // apply schedule settings from storage and start scheduler
-            _ = ApplyScheduleSettingsFromStorage();
 
             UpdateServerStatus();
 
@@ -131,16 +126,27 @@ namespace CX_Drop
             ScheduleTileUpdate();
         }
 
+        private bool _visited, _httpVisible;
+        internal bool ServerRunning => _server?.IsRunning == true;
+        internal bool ServerBusy => !StartStopBtn.IsEnabled;
+
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
-            if (e.NavigationMode != NavigationMode.Back)
-                return;
-
+            _httpVisible = true;
+            if (!_visited) { _visited = true; await ApplyScheduleSettingsFromStorage(); return; }
+            LoadSettings();
+            UpdateServerStatus();
             StopMonitoringTempFolder();
-            await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Clear());
-            await LoadTempFilesAsync();
+            await RefreshFileListAsync();
             await StartMonitoringTempFolderAsync();
+            await ApplyScheduleSettingsFromStorage();
+        }
+
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
+        {
+            _httpVisible = false;
+            base.OnNavigatedFrom(e);
         }
 
         // Apply schedule settings read from local settings and start scheduler timer
@@ -167,7 +173,7 @@ namespace CX_Drop
                 _scheduleStart = st;
                 _scheduleEnd = et;
                 _autoStopEnabled = autoStop;
-                _autoStopMinutes = Math.Max(0, stopVal) * (unit == "小时" ? 60 : 1);
+                _autoStopMinutes = Math.Max(0, stopVal) * (unit == "小时" || unit == "Сʱ" ? 60 : 1);
 
                 // start or stop scheduler timer
                 StartOrStopSchedulerTimer();
@@ -243,24 +249,8 @@ namespace CX_Drop
 
                     if (inWindow)
                     {
-                        // If SettingsPage is currently open, do not auto-start the server even in the running window
-                        bool settingsOpen = false;
-                        try
-                        {
-                            if (Window.Current.Content is Frame frame && frame.Content is SettingsPage) settingsOpen = true;
-                        }
-                        catch { settingsOpen = false; }
-
-                        // ensure server running (but skip auto-start when settings page is open)
-                        if (_server == null || !_server.IsRunning)
-                        {
-                            if (!settingsOpen)
-                            {
-                                await StartServerAsync();
-                                // record start time for auto-stop
-                                _serverStartTime = DateTimeOffset.Now;
-                            }
-                        }
+                        // Never start publishing the folder while Quick Share or Settings is active.
+                        if (_httpVisible && !ServerRunning && !ServerBusy) await StartServerAsync();
                     }
                     else
                     {
@@ -303,6 +293,7 @@ namespace CX_Drop
                 {
                     // ensure any UI state updates happen on UI thread
                     await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => { StartStopBtn.IsEnabled = false; });
+                    if (!_httpVisible) { StartStopBtn.IsEnabled = true; return; }
                     _server = new SimpleHttpServer(_port, _fileList, _password, _useIPv6);
                     var ok = await _server.StartAsync();
                     if (ok)
@@ -324,22 +315,11 @@ namespace CX_Drop
             }
         }
 
-        private async Task LoadAvailableIconFilesAsync()
+        // A completed transfer can trigger both a folder notification and a refresh.
+        private void AddIfMissing(FileItem item)
         {
-            try
-            {
-                if (_availableIconFiles != null) return;
-                var pkg = Package.Current;
-                var installed = pkg.InstalledLocation;
-                var assets = await installed.GetFolderAsync("Assets");
-                var iconsFolder = await assets.GetFolderAsync("File icon");
-                var files = await iconsFolder.GetFilesAsync();
-                _availableIconFiles = files.ToList();
-            }
-            catch
-            {
-                _availableIconFiles = new List<StorageFile>();
-            }
+            if (!_fileList.Any(other => string.Equals(other.FilePath, item.FilePath, StringComparison.OrdinalIgnoreCase)))
+                _fileList.Add(item);
         }
 
         // Load files that already exist in the app's temporary folder when the client starts.
@@ -364,7 +344,7 @@ namespace CX_Drop
                             IsImage = IsImageFile(sf.Name),
                             Sequence = ++_sequenceCounter
                         };
-                        await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Add(item));
+                        await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => AddIfMissing(item));
                     }
                     catch
                     {
@@ -388,6 +368,8 @@ namespace CX_Drop
                 // Use a file query result so we can subscribe to ContentsChanged
                 _fileQuery = _tempFolder.CreateFileQuery();
                 _fileQuery.ContentsChanged += FileQuery_ContentsChanged;
+                // WinRT only starts delivering ContentsChanged after the first query.
+                await _fileQuery.GetFilesAsync(0, 1);
             }
             catch
             {
@@ -489,7 +471,7 @@ namespace CX_Drop
                             IsImage = IsImageFile(sf.Name),
                             Sequence = ++_sequenceCounter
                         };
-                        await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Add(item));
+                        await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => AddIfMissing(item));
                     }
                     catch
                     {
@@ -723,7 +705,7 @@ namespace CX_Drop
             return xml.ToString();
         }
 
-        private void ScheduleTileUpdate()
+        internal void ScheduleTileUpdate()
         {
             try
             {
@@ -770,172 +752,17 @@ namespace CX_Drop
             catch { }
         }
 
-        private async void FileList_CollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
+        private void FileList_CollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
         {
-            if (e.NewItems != null)
-            {
-                foreach (var obj in e.NewItems)
-                {
-                    if (obj is FileItem fi)
-                    {
-                        await SetIconForItemAsync(fi);
-                    }
-                }
-            }
-
-            // Update visuals on UI thread
-            await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => UpdatePinnedVisuals());
-
-            // update tile to reflect new file count
+            // Avoid queuing a full list scan for each file in an incoming batch.
             ScheduleTileUpdate();
         }
 
-        private async Task SetIconForItemAsync(FileItem fi)
+        private async void FileRow_Loading(ListViewBase sender, ContainerContentChangingEventArgs e)
         {
-            try
-            {
-                if (fi == null) return;
-                if (fi.IsImage)
-                {
-                    // load thumbnail from the actual image file
-                    try
-                    {
-                        var sf = await StorageFile.GetFileFromPathAsync(fi.FilePath);
-                        using (var stream = await sf.OpenAsync(FileAccessMode.Read))
-                        {
-                            // Decode at thumbnail size to keep large photos (HEIC/JPEG) memory friendly.
-                            var bmp = new BitmapImage { DecodePixelWidth = 96 };
-                            await bmp.SetSourceAsync(stream);
-                            fi.Icon = bmp;
-                            return;
-                        }
-                    }
-                    catch
-                    {
-                        // Some Windows builds do not load WebP through BitmapImage.
-                        // BitmapDecoder provides the same preview path when available.
-                        try
-                        {
-                            var sf = await StorageFile.GetFileFromPathAsync(fi.FilePath);
-                            using (var stream = await sf.OpenAsync(FileAccessMode.Read))
-                            {
-                                var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
-                                var softwareBitmap = await decoder.GetSoftwareBitmapAsync(
-                                    Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
-                                    Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied);
-                                var source = new SoftwareBitmapSource();
-                                await source.SetBitmapAsync(softwareBitmap);
-                                fi.Icon = source;
-                                return;
-                            }
-                        }
-                        catch
-                        {
-                            // fallthrough to generic image icon
-                        }
-                    }
-                }
-
-                // non-image or failed to load image - pick icon to extension
-                var ext = Path.GetExtension(fi.FileName ?? "").ToLowerInvariant();
-                var iconFile = await FindBestIconFileForExtensionAsync(ext);
-                BitmapImage bmpIcon = null;
-                if (iconFile != null)
-                {
-                    try
-                    {
-                        var uri = new Uri("ms-appx:///" + iconFile.Path.Replace('\\', '/'));
-                        bmpIcon = new BitmapImage(uri);
-                    }
-                    catch
-                    {
-                        bmpIcon = null;
-                    }
-                }
-                if (bmpIcon == null)
-                {
-                    // fallback to the generic file icon in package
-                    try
-                    {
-                        var genericUri = new Uri("ms-appx:///Assets/File icon/other.png");
-                        bmpIcon = new BitmapImage(genericUri);
-                    }
-                    catch
-                    {
-                        bmpIcon = null;
-                    }
-                }
-                fi.Icon = bmpIcon;
-            }
-            catch
-            {
-                // ignore errors
-            }
-        }
-
-        private async Task<StorageFile> FindBestIconFileForExtensionAsync(string ext)
-        {
-            // ensure icons loaded
-            await LoadAvailableIconFilesAsync();
-            if (_availableIconFiles == null || !_availableIconFiles.Any()) return null;
-
-            // direct mapping: audio extensions should use MediaPlayerFileExtension.png if available
-            var audioExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac" };
-            if (!string.IsNullOrEmpty(ext) && audioExts.Contains(ext))
-            {
-                var mediaIcon = _availableIconFiles.FirstOrDefault(f => f.Name.IndexOf("MediaPlayerFileExtension", StringComparison.OrdinalIgnoreCase) >= 0 || f.Name.IndexOf("media", StringComparison.OrdinalIgnoreCase) >= 0);
-                if (mediaIcon != null) return mediaIcon;
-            }
-
-            // mapping of extensions to keywords to match icon filenames
-            var map = new Dictionary<string, string[]>
-            {
-                { ".jpg", new[]{"image","img","jpg","photo","picture"} },
-                { ".jpeg", new[]{"image","img","jpeg","jpg","photo","picture"} },
-                { ".png", new[]{"image","img","png","photo","picture"} },
-                { ".gif", new[]{"image","img","gif","photo","picture"} },
-                { ".bmp", new[]{"image","img","bmp","photo","picture"} },
-                { ".webp", new[]{"image","img","webp","photo","picture"} },
-                { ".heic", new[]{"image","img","heic","photo","picture"} },
-                { ".heif", new[]{"image","img","heif","photo","picture"} },
-                { ".crf", new[]{"CRF ICON","crf"} },
-                { ".mp3", new[]{"audio","music","mp3"} },
-                { ".wav", new[]{"audio","sound","wav"} },
-                { ".ogg", new[]{"audio","sound","ogg"} },
-                { ".mp4", new[]{"video","mp4","movie"} },
-                { ".mkv", new[]{"video","mkv","movie"} },
-                { ".avi", new[]{"video","avi","movie"} },
-                { ".pdf", new[]{"pdf","acrobat"} },
-                { ".doc", new[]{"word","doc"} },
-                { ".docx", new[]{"word","docx","doc"} },
-                { ".xls", new[]{"excel","xls"} },
-                { ".xlsx", new[]{"excel","xlsx"} },
-                { ".ppt", new[]{"ppt","powerpoint","pptx"} },
-                { ".pptx", new[]{"ppt","powerpoint","pptx"} },
-                { ".zip", new[]{"zip","archive","compress"} },
-                { ".rar", new[]{"rar","archive"} },
-                { ".7z", new[]{"7z","archive"} },
-                { ".txt", new[]{"text","txt"} }
-            };
-
-            var keywords = new List<string>();
-            if (!string.IsNullOrEmpty(ext) && map.ContainsKey(ext)) keywords.AddRange(map[ext]);
-            keywords.AddRange(new[] { ext?.TrimStart('.') ?? "", "file", "document" });
-
-            // search for the first icon filename that contains any keyword
-            foreach (var kw in keywords.Where(k => !string.IsNullOrWhiteSpace(k)))
-            {
-                var found = _availableIconFiles.FirstOrDefault(f => f.Name.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0 && f.Name.IndexOf("MediaPlayerFileExtension", StringComparison.OrdinalIgnoreCase) < 0);
-                if (found != null) return found;
-            }
-
-            // fallback: try specifically 'other' icon
-            var other = _availableIconFiles.FirstOrDefault(f => f.Name.IndexOf("other", StringComparison.OrdinalIgnoreCase) >= 0 || f.Name.Equals("other.png", StringComparison.OrdinalIgnoreCase));
-            if (other != null) return other;
-
-            // final fallback: try any png or svg
-            var any = _availableIconFiles.FirstOrDefault(f => f.FileType.Equals(".png", StringComparison.OrdinalIgnoreCase) || f.FileType.Equals(".svg", StringComparison.OrdinalIgnoreCase) || f.FileType.Equals(".ico", StringComparison.OrdinalIgnoreCase));
-            return any;
+            if (e.InRecycleQueue || !(e.Item is FileItem item)) return;
+            SetPinnedStyle(e.ItemContainer, item);
+            await FilePreview.LoadAsync(item, System.Threading.CancellationToken.None);
         }
 
         private void LoadSettings()
@@ -949,29 +776,20 @@ namespace CX_Drop
 
         private async void UpdateServerStatus()
         {
-            if (_server != null && _server.IsRunning)
+            var server = _server;
+            bool running = server?.IsRunning == true;
+            ServerStatusText.Text = running ? "运行中" : "已停止";
+            StartStopLabel.Text = running ? "停止" : "启动";
+            StartStopBtnIcon.Symbol = running ? Symbol.Stop : Symbol.Play;
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(StartStopBtn, StartStopLabel.Text + " HTTP 服务器");
+            ServerUrlText.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+            if (running)
             {
-                ServerStatusText.Text = "服务器状态：运行中";
                 var ip = await GetLocalIpAsync();
+                if (_server != server || !server.IsRunning) return;
                 ServerUrlText.Text = _useIPv6 ? $"http://[{FormatIpv6(ip)}]:{_port}" : $"http://{ip}:{_port}";
-                StartStopBtnText.Text = "停止";
-                StartStopBtnIcon.Symbol = Windows.UI.Xaml.Controls.Symbol.Stop;
-                var accent = Application.Current.Resources.TryGetValue("SystemControlBackgroundAccentBrush", out var ac) ? ac as Brush : null;
-                if (accent != null)
-                {
-                    StartStopBtn.Background = accent;
-                    StartStopBtn.Foreground = new SolidColorBrush(Colors.White);
-                }
             }
-            else
-            {
-                ServerStatusText.Text = "服务器状态：已停止";
-                ServerUrlText.Text = "";
-                StartStopBtnText.Text = "启动";
-                StartStopBtnIcon.Symbol = Windows.UI.Xaml.Controls.Symbol.Play;
-                StartStopBtn.ClearValue(Button.BackgroundProperty);
-                StartStopBtn.ClearValue(Button.ForegroundProperty);
-            }
+            else ServerUrlText.Text = "";
 
             // update secondary tile to reflect server status
             await UpdateSecondaryTileAsync();
@@ -1329,16 +1147,7 @@ namespace CX_Drop
             if (files != null && files.Count > 0)
             {
                 var folder = await FileHelper.GetTempFolderAsync();
-                var local = Windows.Storage.ApplicationData.Current.LocalSettings;
-                long sizeLimitBytes = 100L * 1024 * 1024; // default 100 MB
-                try
-                {
-                    if (local.Values.ContainsKey("SizeLimitMB") && long.TryParse(local.Values["SizeLimitMB"]?.ToString(), out var mb))
-                    {
-                        sizeLimitBytes = Math.Max(0, mb) * 1024 * 1024;
-                    }
-                }
-                catch { }
+                long sizeLimitBytes = FileHelper.GetSizeLimitBytes();
 
                 foreach (var file in files)
                 {
@@ -1362,7 +1171,7 @@ namespace CX_Drop
                             IsImage = IsImageFile(copy.Name),
                             Sequence = ++_sequenceCounter
                         };
-                        _fileList.Add(item);
+                        AddIfMissing(item);
                     }
                     catch
                     {
@@ -1372,21 +1181,10 @@ namespace CX_Drop
             }
         }
 
-        private async void SettingsBtn_Click(object sender, RoutedEventArgs e)
+        private async void NearbyBtn_Click(object sender, RoutedEventArgs e)
         {
-            if (_server != null && _server.IsRunning)
-            {
-                var dlg = new LegacyDialog
-                {
-                    Title = "提示",
-                    Content = "请先关闭服务器，再启动设置页面。",
-                    CloseButtonText = "确定"
-                };
-                await dlg.ShowAsync();
-                return;
-            }
-
-            Frame.Navigate(typeof(SettingsPage));
+            var selected = FileListView.SelectedItems.Cast<FileItem>().ToList();
+            if (selected.Count != 0) await AppShell.Current.SendSelectionAsync(selected);
         }
 
         private async void SaveSelectedBtn_Click(object sender, RoutedEventArgs e)
@@ -1422,7 +1220,7 @@ namespace CX_Drop
             await RefreshFileListAsync();
         }
 
-        private async Task RefreshFileListAsync()
+        internal async Task RefreshFileListAsync()
         {
             try
             {
@@ -1438,9 +1236,7 @@ namespace CX_Drop
                     return;
                 }
 
-                var local = ApplicationData.Current.LocalSettings;
-                long sizeLimitBytes = 100L * 1024 * 1024;
-                try { if (local.Values.ContainsKey("SizeLimitMB") && long.TryParse(local.Values["SizeLimitMB"]?.ToString(), out var mb)) sizeLimitBytes = Math.Max(0, mb) * 1024 * 1024; } catch { }
+                long sizeLimitBytes = FileHelper.GetSizeLimitBytes();
 
                 var files = await folder.GetFilesAsync();
                 var currentPaths = new HashSet<string>(files.Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
@@ -1472,7 +1268,7 @@ namespace CX_Drop
                             IsImage = IsImageFile(sf.Name),
                             Sequence = ++_sequenceCounter
                         };
-                        await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Add(item));
+                        await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => AddIfMissing(item));
                     }
                     catch { }
                 }
@@ -1751,35 +1547,25 @@ namespace CX_Drop
             }
         }
 
-        // Update pinned visuals for all list items (apply accent background for pinned)
         private void UpdatePinnedVisuals()
         {
-            try
+            foreach (var item in _fileList)
+                SetPinnedStyle(GetContainerForItem(item), item);
+        }
+
+        private static void SetPinnedStyle(Control container, FileItem item)
+        {
+            if (container == null) return;
+            if (item.IsPinned && Application.Current.Resources.TryGetValue("SystemControlBackgroundAccentBrush", out var accent))
             {
-                var accent = Application.Current.Resources.TryGetValue("SystemControlBackgroundAccentBrush", out var ac) ? ac as SolidColorBrush : null;
-                foreach (var it in _fileList)
-                {
-                    try
-                    {
-                        var container = GetContainerForItem(it);
-                        if (container != null)
-                        {
-                            if (it.IsPinned && accent != null)
-                            {
-                                container.Background = accent;
-                                container.Foreground = new SolidColorBrush(Windows.UI.Colors.White);
-                            }
-                            else
-                            {
-                                container.ClearValue(Control.BackgroundProperty);
-                                container.ClearValue(Control.ForegroundProperty);
-                            }
-                        }
-                    }
-                    catch { }
-                }
+                container.Background = accent as Brush;
+                container.Foreground = new SolidColorBrush(Colors.White);
             }
-            catch { }
+            else
+            {
+                container.ClearValue(Control.BackgroundProperty);
+                container.ClearValue(Control.ForegroundProperty);
+            }
         }
 
         // Simplify PinFile_Click to delegate to TogglePinForItem
@@ -1902,43 +1688,35 @@ namespace CX_Drop
             {
                 var flyout = new MenuFlyout();
 
+                bool menuIcons = Windows.Foundation.Metadata.ApiInformation.IsPropertyPresent("Windows.UI.Xaml.Controls.MenuFlyoutItem", "Icon");
                 var mdl2 = new Windows.UI.Xaml.Media.FontFamily("Segoe MDL2 Assets");
 
                 // Open with default app
                 var miOpen = new MenuFlyoutItem { Text = "打开" };
                 miOpen.CommandParameter = item;
                 miOpen.Click += async (ss, ee) => { await OpenFileAsync(item, false); };
-                miOpen.Icon = new FontIcon { Glyph = "\uE8E5", FontFamily = mdl2 };
+                if (menuIcons) miOpen.Icon = new FontIcon { Glyph = "\uE8E5", FontFamily = mdl2 };
                 flyout.Items.Add(miOpen);
 
-                // Open with application picker
                 var miOpenWith = new MenuFlyoutItem { Text = "打开方式" };
-                miOpenWith.CommandParameter = item;
-                miOpenWith.Click += async (ss, ee) => { await OpenFileAsync(item, true); };
-                miOpenWith.Icon = new FontIcon { Glyph = "\uE7AC", FontFamily = mdl2 };
+                miOpenWith.Click += async (ss, ee) => await OpenFileAsync(item, true);
+                if (menuIcons) miOpenWith.Icon = new FontIcon { Glyph = "\uE7AC", FontFamily = mdl2 };
                 flyout.Items.Add(miOpenWith);
-
                 flyout.Items.Add(new MenuFlyoutSeparator());
 
-                // Pin/Unpin with glyph icon (Segoe MDL2 Assets U+E718)
                 var miPin = new MenuFlyoutItem { Text = item.IsPinned ? "取消固定" : "固定该文件" };
-                miPin.CommandParameter = item;
-                miPin.Click += (ss, ee) => { TogglePinForItem(item); };
-                miPin.Icon = new FontIcon { Glyph = "\uE718", FontFamily = new Windows.UI.Xaml.Media.FontFamily("Segoe MDL2 Assets") };
+                miPin.Click += (ss, ee) => TogglePinForItem(item);
+                if (menuIcons) miPin.Icon = new FontIcon { Glyph = "\uE718", FontFamily = mdl2 };
                 flyout.Items.Add(miPin);
 
-                // Save single file with save symbol
                 var miSave = new MenuFlyoutItem { Text = "保存该文件" };
-                miSave.CommandParameter = item;
-                miSave.Click += async (ss, ee) => { await SaveSingleFileAsync(item); };
-                miSave.Icon = new SymbolIcon(Symbol.Save);
+                miSave.Click += async (ss, ee) => await SaveSingleFileAsync(item);
+                if (menuIcons) miSave.Icon = new SymbolIcon(Symbol.Save);
                 flyout.Items.Add(miSave);
 
-                // Delete single file with delete symbol
                 var miDel = new MenuFlyoutItem { Text = "删除该文件" };
-                miDel.CommandParameter = item;
-                miDel.Click += async (ss, ee) => { await DeleteSingleFileAsync(item); };
-                miDel.Icon = new SymbolIcon(Symbol.Delete);
+                miDel.Click += async (ss, ee) => await DeleteSingleFileAsync(item);
+                if (menuIcons) miDel.Icon = new SymbolIcon(Symbol.Delete);
                 flyout.Items.Add(miDel);
 
                 flyout.ShowAt(elem);

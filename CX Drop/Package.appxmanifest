@@ -1,6 +1,6 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap mp rescap">
-  <Identity Name="MasterTea.CXDrop" Publisher="CN=7C576B54-71D6-4A98-80B8-0A076ADB9F33" Version="1.5.4.0" />
+  <Identity Name="MasterTea.CXDrop" Publisher="CN=7C576B54-71D6-4A98-80B8-0A076ADB9F33" Version="1.5.10.0" />
   <mp:PhoneIdentity PhoneProductId="77ee6e78-bef0-415d-b56b-7b159667121e" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
   <Properties>
     <DisplayName>CX Drop</DisplayName>
@@ -22,24 +22,13 @@
       </uap:VisualElements>
       <!-- Share Target declaration: accept shared files (StorageItems). -->
       <Extensions>
+        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="cxdrop-web"/>
+        </uap:Extension>
         <uap:Extension Category="windows.shareTarget">
           <uap:ShareTarget>
             <uap:SupportedFileTypes>
-              <uap:FileType>.txt</uap:FileType>
-              <uap:FileType>.jpg</uap:FileType>
-              <uap:FileType>.jpeg</uap:FileType>
-              <uap:FileType>.png</uap:FileType>
-              <uap:FileType>.gif</uap:FileType>
-              <uap:FileType>.bmp</uap:FileType>
-              <uap:FileType>.pdf</uap:FileType>
-              <uap:FileType>.doc</uap:FileType>
-              <uap:FileType>.docx</uap:FileType>
-              <uap:FileType>.xls</uap:FileType>
-              <uap:FileType>.xlsx</uap:FileType>
-              <uap:FileType>.ppt</uap:FileType>
-              <uap:FileType>.pptx</uap:FileType>
-              <uap:FileType>.zip</uap:FileType>
-              <uap:FileType>.rar</uap:FileType>
+              <uap:SupportsAnyFileType/>
             </uap:SupportedFileTypes>
             <uap:DataFormat>StorageItems</uap:DataFormat>
           </uap:ShareTarget>
@@ -54,5 +43,8 @@
     <uap:Capability Name="picturesLibrary" />
     <uap:Capability Name="documentsLibrary" />
     <rescap:Capability Name="confirmAppClose" />
+    <DeviceCapability Name="proximity" />
+    <DeviceCapability Name="bluetooth" />
+    <DeviceCapability Name="wiFiControl" />
   </Capabilities>
 </Package>

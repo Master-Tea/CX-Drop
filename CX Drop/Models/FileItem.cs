@@ -70,15 +70,23 @@ namespace CX_Drop.Models
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
         }
 
-        // ������ʾԪ��Ϣ����С��MB��������λ�����ϴ�ʱ��
-        public string DisplayMeta
+        internal Windows.Storage.StorageFile Source { get; set; }
+        internal bool PreviewStarted { get; set; }
+        internal void SetMetadata(long size, DateTimeOffset modified)
         {
-            get
-            {
-                var sizeMb = FileSize / 1024d / 1024d;
-                return string.Format("{0:F2} MB    {1}", sizeMb, UploadTime.ToString("g"));
-            }
+            FileSize = size;
+            UploadTime = modified;
+            OnPropertyChanged(nameof(DisplayMeta));
         }
+
+        internal void MarkUnavailable()
+        {
+            FileSize = -2;
+            OnPropertyChanged(nameof(DisplayMeta));
+        }
+
+        public string DisplayMeta => FileSize == -2 ? "无法读取文件信息" : FileSize < 0 ? "正在读取…" :
+            Helpers.FilePreview.Size(FileSize) + (UploadTime == default(DateTimeOffset) ? "" : "    " + UploadTime.ToString("g"));
     }
 
     public class FileList : ObservableCollection<FileItem> { }

@@ -1,0 +1,34 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" DefaultTargets="Test">
+  <!-- Use desktop MSBuild. The harness runs un-packaged and needs no installed app. -->
+  <PropertyGroup>
+    <FrameworkDir>$(MSBuildProgramFiles32)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8</FrameworkDir>
+    <Scratch>$(TEMP)\CXDropNearby-$([System.Guid]::NewGuid().ToString('N'))</Scratch>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(FrameworkDir)\System.dll;$(FrameworkDir)\System.Core.dll;$(FrameworkDir)\System.Numerics.dll" />
+    <Compile Include="..\CX Drop\QuickShare\LiveDrop\*.cs;..\CX Drop\QuickShare\*.cs;QuickSmoke.cs;QuickUpgrade.cs;QuickInbound.cs" />
+    <Reference Include="$(FrameworkDir)\Facades\System.Runtime.dll;$(FrameworkDir)\Facades\System.Runtime.InteropServices.WindowsRuntime.dll" />
+    <Reference Include="$(WINDIR)\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.WindowsRuntime.dll" />
+    <Reference Include="$(MSBuildProgramFiles32)\Windows Kits\10\UnionMetadata\10.0.19041.0\Windows.winmd" />
+    <Compile Include="..\CX Drop\Nearby\NearbyProtocol.cs;..\CX Drop\Nearby\NearbyNetwork.cs;NearbySmoke.cs" />
+    <Compile Include="..\CX Drop\Nearby\PendingFileQueue.cs" />
+    <Compile Include="..\CX Drop\Helpers\ShareFiles.cs;ShareTargetSmoke.cs" />
+    <Compile Include="..\CX Drop\Nearby\DirectExchange.cs;..\CX Drop\Nearby\IncomingFile.cs;..\CX Drop\Nearby\DirectPeer.cs;..\CX Drop\Nearby\DirectLink.cs;DirectSmoke.cs" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(LiveDrop)' != ''">
+    <Peer>$(LiveDrop)\src\LiveDrop</Peer>
+    <TestDefines>LIVE_INTEROP</TestDefines>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(LiveDrop)' != ''">
+    <Compile Include="LiveInterop.cs;$(Peer)\Models\ShareModels.cs;$(Peer)\Localization\AppText.cs;$(Peer)\Services\TransferFileStore.cs;$(Peer)\Transports\SocketConnection.cs" />
+    <Compile Include="$(Peer)\Protocols\ProtocolUtilities.cs;$(Peer)\Protocols\ShareProtocol.cs;$(Peer)\Protocols\QuickShare\*.cs" Exclude="$(Peer)\Protocols\QuickShare\QuickShareAdapter.cs" />
+  </ItemGroup>
+  <Target Name="Test">
+    <Error Condition="Exists('$(Scratch)') Or '$(TEMP)' == ''" Text="Expected a new temporary test directory." />
+    <MakeDir Directories="$(Scratch)" />
+    <Csc DefineConstants="$(TestDefines)" Sources="@(Compile)" References="@(Reference)" CodePage="65001" TargetType="Exe" OutputAssembly="$(Scratch)\NearbySmoke.exe" />
+    <Exec Command="&quot;$(Scratch)\NearbySmoke.exe&quot;" />
+    <Delete Files="$(Scratch)\NearbySmoke.exe" />
+    <RemoveDir Directories="$(Scratch)" />
+  </Target>
+</Project>

@@ -30,8 +30,8 @@ namespace CX_Drop.Helpers
         public Task<LegacyDialogResult> ShowAsync()
         {
             var bounds = Window.Current.Bounds;
-            var width = Math.Max(280, Math.Min(640, bounds.Width - 48));
-            var height = Math.Max(180, Math.Min(560, bounds.Height - 48));
+            var width = Math.Max(1, Math.Min(480, bounds.Width - 24));
+            var height = Math.Max(1, Math.Min(560, bounds.Height - 24));
 
             var root = new Grid
             {
@@ -41,14 +41,11 @@ namespace CX_Drop.Helpers
             };
             root.Tapped += Root_Tapped;
 
-            Brush background;
-            if (!Application.Current.Resources.TryGetValue("ApplicationPageBackgroundThemeBrush", out var backgroundResource))
+            var background = (Window.Current.Content as Frame)?.Content is Page page ? page.Background : null;
+            if (background == null)
             {
-                background = new SolidColorBrush(Colors.White);
-            }
-            else
-            {
-                background = backgroundResource as Brush ?? new SolidColorBrush(Colors.White);
+                var settings = new Windows.UI.ViewManagement.UISettings();
+                background = new SolidColorBrush(settings.GetColorValue(Windows.UI.ViewManagement.UIColorType.Background));
             }
 
             _surface = new Grid
@@ -58,7 +55,7 @@ namespace CX_Drop.Helpers
                 Background = background,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                Padding = new Thickness(24)
+                Padding = new Thickness(16)
             };
             _surface.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             _surface.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -79,10 +76,12 @@ namespace CX_Drop.Helpers
             var contentElement = Content as UIElement;
             if (contentElement == null)
             {
-                contentElement = new TextBlock
+                contentElement = new ScrollViewer
                 {
-                    Text = Content == null ? string.Empty : Content.ToString(),
-                    TextWrapping = TextWrapping.Wrap
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    HorizontalScrollMode = ScrollMode.Disabled,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    Content = new TextBlock { Text = Content?.ToString() ?? string.Empty, TextWrapping = TextWrapping.Wrap }
                 };
             }
             var contentFrameworkElement = contentElement as FrameworkElement;
@@ -100,19 +99,16 @@ namespace CX_Drop.Helpers
             Grid.SetRow(contentPresenter, 1);
             _surface.Children.Add(contentPresenter);
 
-            var buttons = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 20, 0, 0)
-            };
+            var buttons = new Grid { Margin = new Thickness(0, 16, 0, 0) };
+            buttons.ColumnDefinitions.Add(new ColumnDefinition());
+            buttons.ColumnDefinitions.Add(new ColumnDefinition());
             if (!string.IsNullOrEmpty(PrimaryButtonText))
             {
                 var primary = new Button
                 {
-                    Content = PrimaryButtonText,
-                    MinWidth = 88,
-                    Margin = new Thickness(8, 0, 0, 0)
+                    Content = new TextBlock { Text = PrimaryButtonText, TextWrapping = TextWrapping.Wrap },
+                    MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(4), Margin = new Thickness(0, 0, 4, 0)
                 };
                 primary.Click += (sender, args) => Close(LegacyDialogResult.Primary);
                 buttons.Children.Add(primary);
@@ -122,10 +118,11 @@ namespace CX_Drop.Helpers
             {
                 var close = new Button
                 {
-                    Content = string.IsNullOrEmpty(CloseButtonText) ? "关闭" : CloseButtonText,
-                    MinWidth = 88,
-                    Margin = new Thickness(8, 0, 0, 0)
+                    Content = new TextBlock { Text = string.IsNullOrEmpty(CloseButtonText) ? "关闭" : CloseButtonText, TextWrapping = TextWrapping.Wrap },
+                    MinHeight = 44, HorizontalAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(4), Margin = new Thickness(4, 0, 0, 0)
                 };
+                Grid.SetColumn(close, 1);
                 close.Click += (sender, args) => Close(LegacyDialogResult.None);
                 buttons.Children.Add(close);
             }

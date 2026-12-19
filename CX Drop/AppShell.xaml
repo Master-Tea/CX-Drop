@@ -1,46 +1,88 @@
-<?xml version="1.0" encoding="utf-8"?>
-<Page
-    x:Class="CX_Drop.AppShell"
+<Page x:Class="CX_Drop.AppShell"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:CX_Drop"
-    xmlns:pages="using:CX_Drop.Pages"
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
-
+    <Page.Resources>
+        <Style x:Key="RailItem" TargetType="Button">
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Height" Value="48"/>
+            <Setter Property="MinWidth" Value="0"/>
+        </Style>
+        <Style x:Key="SelectedRailItem" TargetType="Button" BasedOn="{StaticResource RailItem}">
+            <Setter Property="Background" Value="{ThemeResource SystemControlBackgroundAccentBrush}"/>
+            <Setter Property="Foreground" Value="{ThemeResource SystemControlForegroundChromeWhiteBrush}"/>
+        </Style>
+    </Page.Resources>
     <Grid>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="220"/>
-            <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
-
-        <!-- Left persistent hamburger menu -->
-        <Border Grid.Column="0" Background="{ThemeResource SystemControlBackgroundBaseLowBrush}">
-            <StackPanel>
-                <TextBlock Text="CX Drop" FontSize="18" FontWeight="Bold" Margin="16,20,16,12"/>
-                <ListBox x:Name="NavList" SelectionChanged="NavList_SelectionChanged" Background="Transparent" BorderThickness="0">
-                    <ListBoxItem x:Name="NavHomeItem" Tag="MainPage">
-                        <StackPanel Orientation="Horizontal" Padding="12">
-                            <TextBlock Text="1" Margin="0,0,12,0"/>
-                            <TextBlock Text="文件传输" VerticalAlignment="Center"/>
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup>
+                <VisualState x:Name="Rail">
+                    <VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="600"/></VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="Navigation.DisplayMode" Value="CompactOverlay"/>
+                        <Setter Target="PhoneMenu.Visibility" Value="Collapsed"/>
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Phone">
+                    <VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="0"/></VisualState.StateTriggers>
+                    <VisualState.Setters><Setter Target="Navigation.DisplayMode" Value="Overlay"/></VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+        <SplitView x:Name="Navigation" DisplayMode="Overlay" CompactPaneLength="48" OpenPaneLength="256"
+                   PaneBackground="{ThemeResource SystemControlPageBackgroundChromeLowBrush}">
+            <SplitView.Pane>
+                <Grid Width="256" HorizontalAlignment="Left">
+                    <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/><RowDefinition Height="48"/></Grid.RowDefinitions>
+                    <Button Style="{StaticResource RailItem}" Click="Toggle_Click" AutomationProperties.Name="导航菜单" ToolTipService.ToolTip="导航菜单">
+                        <StackPanel Orientation="Horizontal">
+                            <FontIcon Glyph="&#xE700;" Width="48" FontSize="20"/>
+                            <TextBlock Text="CX Drop" Style="{StaticResource ExplorerTitle}"/>
                         </StackPanel>
-                    </ListBoxItem>
-                    <ListBoxItem x:Name="NavServerItem" Tag="Pages.ServerPage">
-                        <StackPanel Orientation="Horizontal" Padding="12">
-                            <TextBlock Text="2" Margin="0,0,12,0"/>
-                            <TextBlock Text="服务器" VerticalAlignment="Center"/>
+                    </Button>
+                    <StackPanel Grid.Row="1">
+                        <Button x:Name="HttpItem" Style="{StaticResource RailItem}" Click="Http_Click" AutomationProperties.Name="HTTP 网页传输" ToolTipService.ToolTip="HTTP 网页传输">
+                            <StackPanel Orientation="Horizontal">
+                                <FontIcon Glyph="&#xE774;" Width="48" FontSize="16"/>
+                                <TextBlock Text="HTTP 网页传输" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="QuickItem" Style="{StaticResource RailItem}" Click="Quick_Click" AutomationProperties.Name="快速分享" ToolTipService.ToolTip="快速分享">
+                            <StackPanel Orientation="Horizontal">
+                                <FontIcon Glyph="&#xE724;" Width="48" FontSize="16"/>
+                                <TextBlock Text="快速分享" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                    <Button Grid.Row="2" x:Name="SettingsItem" Style="{StaticResource RailItem}" Click="Settings_Click" AutomationProperties.Name="设置" ToolTipService.ToolTip="设置">
+                        <StackPanel Orientation="Horizontal">
+                            <FontIcon Glyph="&#xE713;" Width="48" FontSize="16"/>
+                            <TextBlock Text="设置" VerticalAlignment="Center" Margin="12,0,0,0"/>
                         </StackPanel>
-                    </ListBoxItem>
-                    <ListBoxItem x:Name="NavSettingsItem" Tag="SettingsPage">
-                        <StackPanel Orientation="Horizontal" Padding="12">
-                            <TextBlock Text="3" Margin="0,0,12,0"/>
-                            <TextBlock Text="设置" VerticalAlignment="Center"/>
+                    </Button>
+                </Grid>
+            </SplitView.Pane>
+            <Grid>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <Grid Style="{StaticResource ExplorerHeader}">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Button x:Name="PhoneMenu" Style="{StaticResource ExplorerButton}" Click="Toggle_Click" AutomationProperties.Name="打开导航菜单">
+                        <FontIcon Glyph="&#xE700;" FontSize="20"/>
+                    </Button>
+                    <TextBlock x:Name="PageTitle" Grid.Column="1" Style="{StaticResource ExplorerTitle}"/>
+                    <Button x:Name="HeaderAction" Grid.Column="2" Click="Header_Click" Background="Transparent" Padding="10,0" MinHeight="48" MinWidth="48" BorderThickness="0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="ActionText" MaxWidth="100" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            <FontIcon x:Name="ActionIcon" FontSize="16"/>
                         </StackPanel>
-                    </ListBoxItem>
-                </ListBox>
-            </StackPanel>
-        </Border>
-
-        <!-- Content frame -->
-        <Frame x:Name="ContentFrame" Grid.Column="1" />
+                    </Button>
+                </Grid>
+                <Frame x:Name="ContentFrame" Grid.Row="1"/>
+            </Grid>
+        </SplitView>
     </Grid>
 </Page>

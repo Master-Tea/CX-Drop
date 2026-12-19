@@ -9,6 +9,14 @@ namespace CX_Drop.Helpers
     {
         private const string TempFolderTokenKey = "TempFolderToken";
 
+        public static long GetSizeLimitBytes()
+        {
+            const long bytesPerMb = 1024L * 1024;
+            long mb;
+            if (!long.TryParse(ApplicationData.Current.LocalSettings.Values["SizeLimitMB"]?.ToString(), out mb)) mb = 100;
+            return Math.Max(0, Math.Min(mb, long.MaxValue / bytesPerMb)) * bytesPerMb;
+        }
+
         public static async Task<StorageFolder> GetTempFolderAsync()
         {
             var settings = ApplicationData.Current.LocalSettings;
