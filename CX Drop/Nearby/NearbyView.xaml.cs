@@ -66,8 +66,7 @@ namespace CX_Drop
             PeerList.ItemsSource = _peers;
             StatusText.RegisterPropertyChangedCallback(TextBlock.TextProperty, (s, p) =>
                 StatusText.Visibility = Show(!string.IsNullOrEmpty(StatusText.Text)));
-            Mode.SelectionChanged += ModeChanged;
-            QuickMode.SelectionChanged += (s, e) => RefreshActions();
+            ConnectionMode.SelectionChanged += ModeChanged;
             Directions.SelectionChanged += (s, e) =>
             {
                 if (!_active || e.OriginalSource != Directions) return;
@@ -80,14 +79,15 @@ namespace CX_Drop
         }
 
         internal async Task OpenAsync(IReadOnlyList<FileItem> selected, IReadOnlyList<StorageFile> shared = null,
-            PendingFileQueue pending = null)
+            PendingFileQueue pending = null, bool otherDevices = false)
         {
             if (_active) return;
             _shareTarget = shared != null;
             _pending = _shareTarget ? new PendingFileQueue() : pending ?? new PendingFileQueue();
             ShareHeader.Visibility = Show(_shareTarget);
-            Mode.SelectedIndex = 3;
-            Mode.Visibility = Show(!_shareTarget);
+            _android = QuickShare.AndroidOptions.Load();
+            _otherDevices = otherDevices;
+            ConnectionMode.SelectedIndex = 0;
             ReceiveTab.Visibility = Show(!_shareTarget);
             Directions.IsLocked = _shareTarget;
             MenuGlyph.Glyph = _shareTarget ? "\uE72B" : "\uE700";
@@ -143,7 +143,7 @@ namespace CX_Drop
             SettingsButton.IsEnabled = true;
             ReadyPanel.IsHitTestVisible = true;
             await ApplyModeAsync();
-            if (_shareTarget && generation == _generation) StartQuick(false);
+            if (_shareTarget && !_otherDevices && generation == _generation) StartQuick(false);
         }
 
         private void Menu_Click(object sender, RoutedEventArgs e) => MenuRequested?.Invoke();
@@ -184,7 +184,7 @@ namespace CX_Drop
 
         private async Task StartNetworkAsync()
         {
-            if (!_active || Mode.SelectedIndex != 1 || _starting) return;
+            if (!_active || !Lan || _starting || _operation != null) return;
             StopNetwork();
             _starting = true;
             int generation = _generation;
@@ -290,27 +290,26 @@ namespace CX_Drop
         }
 
         private static Visibility Show(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+        private bool _otherDevices;
+        private bool Lan => _otherDevices && ConnectionMode.SelectedIndex == 2;
+        private bool PeerMode => _otherDevices && ConnectionMode.SelectedIndex == 0;
         private bool Receiving => Directions.SelectedIndex == 1;
         private bool Discovering => _quick != null || _wireless != null || _direct != null || _openingBrowser;
-
-        private void SettingsDone_Click(object sender, RoutedEventArgs e) => SettingsButton.Flyout.Hide();
 
         private void RefreshActions()
         {
             if (!_active) return;
-            int mode = Mode.SelectedIndex;
-            bool quick = mode == 3, browser = mode == 2, lan = mode == 1;
+            bool quick = !_otherDevices, browser = _otherDevices && ConnectionMode.SelectedIndex == 1, lan = Lan;
             bool selected = _selected.Count > 0;
             bool ready = !Discovering && _operation == null;
             SettingsButton.IsEnabled = ready;
             Directions.Visibility = Show(ready);
-            ModeTitle.Text = (Mode.SelectedItem as ComboBoxItem)?.Content as string;
-            ModeHint.Text = quick ? "与 Android 系统的“快速分享”互传。蓝牙只用于发现和握手，文件通过 Wi-Fi 传输。" :
-                lan ? "两台 CX Drop 在同一局域网内收发。" : browser ? "对方使用浏览器打开临时传输页。" : "在两台支持 Wi-Fi Direct 的 Windows 设备间传输。";
-            QuickMode.Visibility = Show(quick);
+            ModeTitle.Text = quick ? "Android 设备" : "其他设备";
+            AndroidFootnote.Visibility = Show(quick);
+            ConnectionMode.Visibility = Show(_otherDevices && ready);
             LanPanel.Visibility = Show(lan);
             LanSend.Visibility = Show(!Receiving);
-            PeerPanel.Visibility = Show(mode == 0);
+            PeerPanel.Visibility = Show(PeerMode);
             DirectPanel.Visibility = Show(browser && (Receiving || selected || Discovering));
             PickButton.Visibility = Show(!selected);
             bool queued = ready && selected && !Receiving;
@@ -320,7 +319,7 @@ namespace CX_Drop
             SelectionActions.Visibility = Show((queued && !_shareTarget) || searching || directSearch || transferring);
             AppendButton.Visibility = ClearQueue.Visibility = ReselectButton.Visibility = Show(queued && !_shareTarget);
             ShareBtn.Visibility = Show(queued && lan && !_shareTarget);
-            FindButton.Visibility = Show(queued && (mode == 0 || quick));
+            FindButton.Visibility = Show(queued && (PeerMode || quick));
             QuickStop.Visibility = Show(searching);
             StopPeer.Visibility = Show(directSearch);
             CancelButton.Visibility = Show(transferring);
@@ -331,29 +330,29 @@ namespace CX_Drop
             SelectionGlyph.Visibility = SelectionText.Visibility = Show(!selected);
             QueueSummary.Visibility = Show(searching);
             HeaderChanged?.Invoke();
-            ListenButton.Visibility = Show(mode == 0 || quick);
+            ListenButton.Visibility = Show(PeerMode || quick);
             SelectionGlyph.Glyph = selected ? "\uE8A5" : "\uE8E5";
             SendTitle.FontSize = selected ? 18 : 24;
             SendTitle.Text = selected ? $"已选择 {_selected.Count} 个文件" : quick ? "发送到 Android" : browser ? "通过浏览器分享" : "发送到 CX Drop";
-            SelectionText.Text = selected ? "" : quick ? "请在 Android 上打开“快速分享”，将可见性设为“所有人”。" :
+            SelectionText.Text = selected ? "" : quick ? $"请在 Android 上开启 {_android.Label}，让对方设备可见。" :
                 browser ? "只有选中的文件会出现在对方的传输页。" : lan ? "选择文件，再从附近的设备中选择接收方。" : "让对方在 CX Drop 中点“开始接收”。";
             ReceiveTitle.Text = quick ? "从 Android 接收" : browser ? "通过浏览器接收" : lan ? "在局域网内接收" : "从 CX Drop 接收";
-            ReceiveHint.Text = quick ? "点“开始接收”后，在 Android 上选择文件，点“分享” → “快速分享”。" :
+            ReceiveHint.Text = quick ? $"点“开始接收”，再从 Android 分享菜单选择 {_android.Label}。" :
                 browser ? "创建传输页后，让对方在浏览器中上传文件。" : lan ? "保持此页打开，等待对方选择本机。" : "打开 Wi-Fi，再让对方在“发送”页选择本机。";
             RouteHint.Visibility = Show(ready && (quick || lan));
-            RouteHint.Text = lan ? "局域网传输未加密，建议仅在可信网络使用。" : QuickMode.SelectedIndex == 1 ? "本机创建临时 Wi-Fi" : QuickMode.SelectedIndex == 2 ? "仅使用当前网络" : "自动连接  ·  文件通过 Wi-Fi 传输";
+            RouteHint.Text = lan ? "局域网传输未加密，建议仅在可信网络使用。" : _android.Route;
         }
 
         private void Find_Click(object sender, RoutedEventArgs e)
         {
-            if (Mode.SelectedIndex == 3) StartQuick(false);
-            else if (Mode.SelectedIndex == 0) FindPeer_Click(sender, e);
+            if (!_otherDevices) StartQuick(false);
+            else if (PeerMode) FindPeer_Click(sender, e);
         }
 
         private void Listen_Click(object sender, RoutedEventArgs e)
         {
-            if (Mode.SelectedIndex == 3) StartQuick(true);
-            else if (Mode.SelectedIndex == 0) WaitPeer_Click(sender, e);
+            if (!_otherDevices) StartQuick(true);
+            else if (PeerMode) WaitPeer_Click(sender, e);
         }
 
         private async void Pick_Click(object sender, RoutedEventArgs e) => await PickFilesAsync(false);
@@ -498,8 +497,9 @@ namespace CX_Drop
                 await network.ConnectAsync(socket, peer.Address, op.Token);
                 await NearbyProtocol.SendAsync(socket.InputStream.AsStreamForRead(), socket.OutputStream.AsStreamForWrite(),
                     network.Local, peer, files, relay, ProgressFor(op, "正在发送"), op);
-                if (_operation == op)
-                    StatusText.Text = relay ? "电脑已保存。请在电脑上选择 NekoDrop 完成 AirDrop 中转。" : $"对方已保存 {files.Count} 个文件。";
+                if (_operation != op) return;
+                StatusText.Text = relay ? "电脑已保存。请在电脑上选择 NekoDrop 完成 AirDrop 中转。" : $"对方已保存 {files.Count} 个文件。";
+                if (_shareTarget) SharedFilesSent?.Invoke();
             });
         }
 
@@ -540,13 +540,13 @@ namespace CX_Drop
             bytes < 1073741824 ? $"{bytes / 1048576.0:0.##} MB" : $"{bytes / 1073741824.0:0.##} GB";
 
         private async Task<bool> AskAsync(CancellationTokenSource op, string title, string summary, string names, string note, bool receive,
-            string code = null, string confirm = null)
+            string code = null, string confirm = null, int seconds = 60)
         {
             var answer = new TaskCompletionSource<bool>();
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(op.Token))
             using (deadline.Token.Register(() => answer.TrySetResult(false)))
             {
-                var timeout = TimeSpan.FromSeconds(60);
+                var timeout = TimeSpan.FromSeconds(seconds);
                 var expires = DateTimeOffset.Now.Add(timeout);
                 deadline.CancelAfter(timeout);
                 await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
@@ -563,7 +563,7 @@ namespace CX_Drop
                     OfferSummary.Text = summary;
                     OfferFiles.Text = names;
                     AcceptButton.Content = confirm ?? (receive ? "接收" : "允许");
-                    OfferNote.Text = note + "\n60 秒内未确认将自动拒绝。" +
+                    OfferNote.Text = note + $"\n{seconds} 秒内未确认将自动拒绝。" +
                         (receive && BrowserRunning?.Invoke() == true ? "\n网页服务器正在运行，接收的文件也将出现在网页上。" : "");
                     if (receive) _incomingToast.Show(summary, expires);
                 });

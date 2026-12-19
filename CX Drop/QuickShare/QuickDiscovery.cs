@@ -41,9 +41,11 @@ namespace CX_Drop.QuickShare
         internal Action<IFrameChannel> Incoming;
         internal Action<string> Failed;
 
-        internal QuickDiscovery(CoreDispatcher dispatcher, bool mobile)
+        private readonly Lazy<Task<WiFiAdapter>> wifi;
+        internal QuickDiscovery(CoreDispatcher dispatcher, QuickIdentity local, Lazy<Task<WiFiAdapter>> wifi)
         {
-            Local = new QuickIdentity(mobile);
+            Local = local;
+            this.wifi = wifi;
             this.dispatcher = dispatcher;
         }
 
@@ -52,6 +54,36 @@ namespace CX_Drop.QuickShare
             try { await dispatcher.RunAsync(CoreDispatcherPriority.Normal, () => { if (!closed && !busy) action(); }); }
             catch { /* View has gone away. */ }
         }
+
+        private AllianceRadio alliance;
+        internal async Task StartAlliance(bool receiver, Action<WifiOffer> incoming)
+        {
+            if (!ApiInformation.IsApiContractPresent("Windows.Foundation.UniversalApiContract", 4))
+                throw new IOException("互传联盟需要 Windows 10 版本 1703 或更高版本。");
+            if (receiver) adapter = await wifi.Value;
+            if (closed) return;
+            Expire(life.Token);
+            alliance = new AllianceRadio(Local)
+            {
+                Found = peer => Post(() => Found?.Invoke(peer)),
+                Failed = message => Post(() => Failed?.Invoke(message)),
+                Incoming = network => Post(() => { busy = true; alliance.Dispose(); incoming(network); })
+            };
+            await alliance.Start(receiver);
+            if (closed || busy) return;
+            Notice(receiver ? (ApiInformation.IsApiContractPresent("Windows.Foundation.UniversalApiContract", 8) ?
+                "正在等待接收…" : "接收需要带 CX Drop 补丁的 CatShare。") : "正在查找设备…");
+        }
+
+        internal Task<bool> SendAlliance(QuickPeer target, AllianceSession session)
+        {
+            busy = true;
+            alliance.StopScan();
+            return HostAsync((offer, ip) => alliance.Invite(target, offer, AllianceAdapter.Mac(ip.IPInformation.NetworkAdapter.NetworkAdapterId), session.Token),
+                (listener, socket) => Task.Run(() => session.Serve(listener, socket)), session.Token);
+        }
+
+        internal Task<HostName> JoinAlliance(WifiOffer network, CancellationToken token) => JoinNetwork(network, token, true);
 
         internal async Task Start(bool receiver, int mode)
         {
@@ -99,11 +131,8 @@ namespace CX_Drop.QuickShare
             {
                 try
                 {
-                    if (await WiFiAdapter.RequestAccessAsync() != WiFiAccessStatus.Allowed) throw new InvalidOperationException("系统未授权连接 Wi-Fi。");
+                    adapter = await wifi.Value;
                     if (closed || busy) return;
-                    adapter = (await WiFiAdapter.FindAllAdaptersAsync()).FirstOrDefault();
-                    if (closed || busy) return;
-                    if (adapter == null) throw new InvalidOperationException("没有找到 Wi-Fi 适配器。");
                     try { fiveGhz = adapter.NetworkReport.AvailableNetworks.Any(n => n.ChannelCenterFrequencyInKilohertz >= 5000000 && n.ChannelCenterFrequencyInKilohertz < 5900000); } catch { }
                     Action<QuickPeer> found = peer => Post(() => { if (!receiver && peer.Id != Local.Id) Found?.Invoke(peer); });
                     if (!receiver)
@@ -132,7 +161,7 @@ namespace CX_Drop.QuickShare
             if (!network && !bluetooth)
                 throw new IOException((mode == 0 ? reason : "本机尚未连接可用网络。") + " 请选「本机创建临时 Wi-Fi」，或加入对方热点后重试。");
             if (mode == 0 && !bluetooth) Notice?.Invoke(reason + " 已改用当前网络。");
-            else Notice?.Invoke(receiver ? "正在等待接收…" : "正在查找设备，请在 Android 上打开快速分享。" );
+            else Notice?.Invoke(receiver ? "正在等待接收…" : "正在查找设备…");
         }
 
         private async void Expire(CancellationToken token)
@@ -315,7 +344,11 @@ namespace CX_Drop.QuickShare
 
         // Some Android devices ask the sender to own the group. Never publish
         // an address from an existing LAN or accept a different group's guest.
-        private async Task<IFrameChannel> HostAsync(Func<WifiOffer, Task> publish, CancellationToken token)
+        private Task<IFrameChannel> HostAsync(Func<WifiOffer, Task> publish, CancellationToken token) =>
+            HostAsync((offer, ip) => publish(offer), (tcp, socket) => Task.FromResult<IFrameChannel>(new SocketConnection(socket)), token);
+
+        private async Task<T> HostAsync<T>(Func<WifiOffer, HostName, Task> publish,
+            Func<StreamSocketListener, StreamSocket, Task<T>> transfer, CancellationToken token)
         {
             var before = NetworkInformation.GetHostNames().Select(h => h.CanonicalName).ToArray();
             var ready = new TaskCompletionSource<WifiOffer>();
@@ -356,20 +389,23 @@ namespace CX_Drop.QuickShare
                         if (ip == null) await Task.Delay(250, wait.Token);
                     }
                     if (ip == null) throw failure;
-                    tcp.ConnectionReceived += (sender, args) =>
+                    void ConnectedFirst(StreamSocketListener sender, StreamSocketListenerConnectionReceivedEventArgs args)
                     {
                         if (!incoming.TrySetResult(args.Socket)) args.Socket.Dispose();
-                    };
+                    }
+                    tcp.ConnectionReceived += ConnectedFirst;
                     await tcp.BindEndpointAsync(ip, "").AsTask(wait.Token);
                     offer.Gateway = ip.CanonicalName;
                     offer.Port = int.Parse(tcp.Information.LocalPort);
-                    await publish(offer);
+                    await publish(offer, ip);
                     var pair = await guest.Task;
                     var socket = await incoming.Task;
                     if (pair != offer.Gateway + "/" + socket.Information.RemoteAddress.CanonicalName) throw failure;
-                    var channel = new SocketConnection(socket);
+                    wait.CancelAfter(Timeout.Infinite);
+                    tcp.ConnectionReceived -= ConnectedFirst;
+                    var result = await transfer(tcp, socket);
                     handedOff = true;
-                    return channel;
+                    return result;
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw failure; }
                 finally
@@ -384,6 +420,12 @@ namespace CX_Drop.QuickShare
         }
 
         private async Task<IFrameChannel> Join(WifiOffer offer, CancellationToken token)
+        {
+            var host = await JoinNetwork(offer, token);
+            return await ConnectTcp(host, offer.Gateway, offer.Port, token);
+        }
+
+        private async Task<HostName> JoinNetwork(WifiOffer offer, CancellationToken token, bool findGateway = false)
         {
             if (adapter == null) throw new IOException("Wi-Fi 适配器不可用。");
             WiFiAvailableNetwork target = null;
@@ -404,8 +446,19 @@ namespace CX_Drop.QuickShare
                 token.ThrowIfCancellationRequested();
                 var host = NetworkInformation.GetHostNames().FirstOrDefault(h => h.Type == HostNameType.Ipv4 &&
                     h.IPInformation?.NetworkAdapter?.NetworkAdapterId == adapter.NetworkAdapter.NetworkAdapterId &&
-                    NearbyNetwork.IsNeighbor(h.CanonicalName, h.IPInformation.PrefixLength ?? 0, offer.Gateway));
-                if (host != null) return await ConnectTcp(host, offer.Gateway, offer.Port, token);
+                    (findGateway ? h.CanonicalName.StartsWith("192.168.", StringComparison.Ordinal) :
+                        NearbyNetwork.IsNeighbor(h.CanonicalName, h.IPInformation.PrefixLength ?? 0, offer.Gateway)));
+                if (host != null)
+                {
+                    if (findGateway)
+                    {
+                        var address = host.CanonicalName;
+                        offer.Gateway = address.Substring(0, address.LastIndexOf('.') + 1) + "1";
+                        if (!NearbyNetwork.IsNeighbor(address, host.IPInformation.PrefixLength ?? 0, offer.Gateway))
+                            throw new IOException("无法确定互传网络的组主地址。");
+                    }
+                    return host;
+                }
                 await Task.Delay(350, token);
             }
             throw new IOException("临时 Wi-Fi 未分配可用的本地地址。");
@@ -438,6 +491,7 @@ namespace CX_Drop.QuickShare
             if (closed) return;
             closed = true;
             life.Cancel();
+            alliance?.Dispose();
             StopWifi();
             radio?.Dispose();
             classic?.Dispose();

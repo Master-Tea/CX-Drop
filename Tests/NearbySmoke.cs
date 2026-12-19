@@ -207,6 +207,7 @@ internal static partial class NearbySmoke
         await TestDirectAsync(folder);
         await TestShareTarget(folder);
         await TestQuickAsync();
+        await TestAllianceAsync();
         Check(File.ReadAllText(Path.Combine(inbox.Path, files[0].Name)) == "original", "Existing content overwritten");
     }
 
@@ -219,7 +220,7 @@ internal static partial class NearbySmoke
         try
         {
             var work = Run(path);
-            if (!work.Wait(TimeSpan.FromSeconds(40))) throw new TimeoutException("Loopback tests timed out");
+            if (!work.Wait(TimeSpan.FromSeconds(75))) throw new TimeoutException("Loopback tests timed out");
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex.GetBaseException()); return 1; }

@@ -3,7 +3,7 @@ param([string]$MSBuild = 'C:\Program Files\Microsoft Visual Studio\2022\Communit
 # The generated project has no association with the production signing identity.
 $ErrorActionPreference = 'Stop'
 $src = (Resolve-Path -LiteralPath (Join-Path $Root 'CX Drop')).Path
-$work = Join-Path $src 'obj\QuickPreview5'
+$work = Join-Path $src 'obj\QuickPreview6'
 $out = Join-Path $work 'Project'
 if (!(Test-Path -LiteralPath $out)) { New-Item -ItemType Directory -Path $out | Out-Null }
 foreach ($folder in 'Assets','Helpers','Http','Models','Nearby','Pages','Properties','QuickShare') {
@@ -26,11 +26,12 @@ if ($xml -match '\.pfx|PackageCertificateKeyFile|StoreAssociation') { throw 'Une
 $xml | Set-Content -LiteralPath $project -Encoding UTF8
 $manifest = Get-Content -LiteralPath (Join-Path $src 'Package.appxmanifest') -Encoding UTF8 -Raw
 $version = ([xml]$manifest).Package.Identity.Version
-$manifest = $manifest -replace '<Identity Name="(MasterTea\.CXDrop|CXDrop\.QuickPreview5)"[^>]+/>', ('<Identity Name="CXDrop.QuickPreview5" Publisher="CN=CX Drop Quick Preview 5" Version="{0}" />' -f $version)
-$manifest = $manifest -replace 'PhoneProductId="[^"]+"', 'PhoneProductId="996dda45-4fec-496c-a7c3-d191898c60d1"'
-$manifest = $manifest.Replace('<DisplayName>CX Drop</DisplayName>','<DisplayName>CX Drop 快传 5</DisplayName>').Replace('DisplayName="CX Drop"','DisplayName="CX Drop 快传 5"')
-$manifest = $manifest.Replace('<PublisherDisplayName>Master Tea</PublisherDisplayName>','<PublisherDisplayName>CX Drop Quick Preview 5</PublisherDisplayName>')
-if (([xml]$manifest).Package.Identity.Name -ne 'CXDrop.QuickPreview5') { throw 'Preview identity missing' }
+$manifest = $manifest -replace '<Identity Name="(MasterTea\.CXDrop|CXDrop\.QuickPreview6)"[^>]+/>', ('<Identity Name="CXDrop.QuickPreview6" Publisher="CN=CX Drop Quick Preview 6" Version="{0}" />' -f $version)
+$manifest = $manifest -replace 'PhoneProductId="[^"]+"', 'PhoneProductId="75d7603d-9328-4c81-b815-1c3802b54fa8"'
+$label = 'CX Drop ' + [char]0x5feb + [char]0x4f20 + ' 6'
+$manifest = $manifest.Replace('<DisplayName>CX Drop</DisplayName>',"<DisplayName>$label</DisplayName>").Replace('DisplayName="CX Drop"',('DisplayName="' + $label + '"'))
+$manifest = $manifest.Replace('<PublisherDisplayName>Master Tea</PublisherDisplayName>','<PublisherDisplayName>CX Drop Quick Preview 6</PublisherDisplayName>')
+if (([xml]$manifest).Package.Identity.Name -ne 'CXDrop.QuickPreview6') { throw 'Preview identity missing' }
 $manifest | Set-Content -LiteralPath (Join-Path $out 'Package.appxmanifest') -Encoding UTF8
 $common = @('-nologo','-v:minimal','-p:Configuration=Release','-p:AppxPackageSigningEnabled=false','-p:AppxBundle=Never','-p:GenerateAppxPackageOnBuild=true','-p:UapAppxPackageBuildMode=SideloadOnly','-p:AppxSymbolPackageEnabled=false','-p:NuGetAudit=false')
 & $MSBuild $project @common -t:Restore -p:Platform=ARM -p:RestoreIgnoreFailedSources=true

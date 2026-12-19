@@ -74,7 +74,8 @@ namespace CX_Drop.Pages
             SetBusy(false);
             Chooser.Visibility = Choices.Visibility = Visibility.Visible;
             Quick.Visibility = Visibility.Collapsed;
-            QuickButton.IsEnabled = files.Count <= NearbyProtocol.MaxFiles;
+            AndroidHint.Text = "查找附近开启 " + QuickShare.AndroidOptions.Load().Label + " 的设备。";
+            OtherButton.IsEnabled = QuickButton.IsEnabled = files.Count <= NearbyProtocol.MaxFiles;
             ExitButton.IsEnabled = true;
             Feedback.Text = feedback + (QuickButton.IsEnabled ? "" : $" 快速分享一次最多发送 {NearbyProtocol.MaxFiles} 个文件。");
         }
@@ -95,14 +96,12 @@ namespace CX_Drop.Pages
                         FileHelper.GetSizeLimitBytes(), n => Feedback.Text = $"正在添加文件 {n} / {files.Count}…", cancel.Token);
                     if (finished) return;
                     imported = true;
-                    RefreshExistingHttpView();
-                    SetBusy(false);
                     TitleText.Text = "已添加到 HTTP 网页传输";
                     Summary.Text = $"已保存 {saved.Count} 个文件";
                     FileNames.Text = string.Join("\n", saved.Select(f => f.Name));
-                    Feedback.Text = "如果网页服务器尚未运行，请打开 HTTP 网页传输，点“启动”，再让对方用浏览器访问显示的地址。";
-                    OpenHttp.Visibility = Visibility.Visible;
                     ExitButton.Content = "完成";
+                    importing = null;
+                    await OpenServerAsync();
                 }
                 catch (Exception ex)
                 {
@@ -114,26 +113,12 @@ namespace CX_Drop.Pages
             }
         }
 
-        private static async void RefreshExistingHttpView()
-        {
-            try
-            {
-                var view = Windows.ApplicationModel.Core.CoreApplication.MainView;
-                await view.CoreWindow.Dispatcher.RunAsync(CoreDispatcherPriority.Normal, async () =>
-                {
-                    var shell = AppShell.Current;
-                    if (shell != null) await shell.RefreshHttpAsync();
-                });
-            }
-            catch { /* A cold share activation may have no normal window yet. */ }
-        }
-
         private async void Quick_Click(object sender, RoutedEventArgs e)
         {
             if (finished || importing != null || files == null || files.Count > NearbyProtocol.MaxFiles) return;
             Chooser.Visibility = Visibility.Collapsed;
             Quick.Visibility = Visibility.Visible;
-            try { await Quick.OpenAsync(new Models.FileItem[0], files); }
+            try { await Quick.OpenAsync(new Models.FileItem[0], files, otherDevices: sender == OtherButton); }
             catch (Exception ex)
             {
                 if (finished) return;
@@ -142,17 +127,27 @@ namespace CX_Drop.Pages
             }
         }
 
-        private async void OpenHttp_Click(object sender, RoutedEventArgs e)
+        private async void OpenHttp_Click(object sender, RoutedEventArgs e) => await OpenServerAsync();
+
+        private async System.Threading.Tasks.Task OpenServerAsync()
         {
             if (!imported || finished) return;
             OpenHttp.IsEnabled = false;
+            SetBusy(true);
+            Feedback.Text = "正在打开 HTTP 服务器…";
             try
             {
                 var options = new LauncherOptions { TargetApplicationPackageFamilyName = Package.Current.Id.FamilyName };
-                if (await Launcher.LaunchUriAsync(new Uri("cxdrop-web:files"), options)) { Finish(true); return; }
+                var request = ShareFiles.RequestServer();
+                if (await Launcher.LaunchUriAsync(request, options)) { Finish(true); return; }
+                ShareFiles.TakeServerRequest(request);
             }
             catch { /* Some mobile builds do not allow switching from the share view. */ }
-            Feedback.Text = "文件已添加。请点“完成”，再从应用列表打开 CX Drop 的 HTTP 网页传输页。";
+            if (finished) return;
+            SetBusy(false);
+            OpenHttp.IsEnabled = true;
+            OpenHttp.Visibility = Visibility.Visible;
+            Feedback.Text = "文件已添加。若系统无法切换窗口，请打开 CX Drop 的 HTTP 网页传输页，点“启动”。";
         }
 
         private void BackRequested(object sender, BackRequestedEventArgs e)

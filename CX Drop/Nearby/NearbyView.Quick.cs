@@ -17,7 +17,8 @@ namespace CX_Drop
 {
     public sealed partial class NearbyView
     {
-        private QuickDiscovery _quick;
+        private AndroidOptions _android;
+        private AndroidDiscovery _quick;
         private readonly ObservableCollection<QuickPeer> _quickPeers = new ObservableCollection<QuickPeer>();
         private readonly DispatcherTimer _quickTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
 
@@ -53,7 +54,7 @@ namespace CX_Drop
             if (_quick != null || _operation != null || !CanStartDirect()) return;
             if (!receiving && (_selected.Count < 1 || _selected.Count > NearbyProtocol.MaxFiles))
             { StatusText.Text = "请先选择 1 到 100 个文件。"; return; }
-            var current = _quick = new QuickDiscovery(Dispatcher, AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Mobile");
+            var current = _quick = new AndroidDiscovery(Dispatcher, AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Mobile", _android);
             RefreshActions();
             LastBatchPanel.Visibility = Visibility.Collapsed;
             QuickLive.Visibility = Visibility.Visible;
@@ -63,9 +64,14 @@ namespace CX_Drop
             QuickTargets.Visibility = Show(!receiving);
             QuickStop.Label = receiving ? "停止接收" : "停止查找";
             QuickHeading.Text = receiving ? current.Local.Name : "附近的设备";
-            QuickDetails.Text = receiving ? "在 Android 的“快速分享”里选择上面的设备名。3 分钟后本机将自动隐藏。" : "点选设备，核对安全码后发送。";
-            StatusText.Text = "正在准备 Quick Share…";
-            current.Notice = message => { if (_quick == current && _operation == null) StatusText.Text = message; };
+            QuickDetails.Text = receiving ? "在 Android 分享菜单中选择上面的设备名。3 分钟后自动隐藏。" : "请核对设备名称，点选后发送。";
+            StatusText.Text = "正在准备 Android 分享…";
+            current.Notice = message =>
+            {
+                if (_quick != current || _operation != null) return;
+                foreach (var peer in _quickPeers.Where(p => !current.Available(p.Alliance)).ToArray()) _quickPeers.Remove(peer);
+                StatusText.Text = message;
+            };
             current.Failed = error => { if (_quick == current) { StopNetwork(); StatusText.Text = error; } };
             current.Credentials = (ssid, password) =>
             {
@@ -76,43 +82,42 @@ namespace CX_Drop
             current.Found = peer =>
             {
                 if (_quick != current || _operation != null) return;
-                var old = _quickPeers.FirstOrDefault(p => p.Id == peer.Id && p.Name == peer.Name);
-                if (old != null)
-                {
-                    if (!old.ViaBluetooth && peer.ViaBluetooth && (DateTime.UtcNow - old.Seen).TotalSeconds < 15) return;
-                    if (old.ViaBluetooth && peer.ViaBluetooth)
-                    {
-                        if (peer.ClassicAddress == 0) peer.ClassicAddress = old.ClassicAddress;
-                        if (peer.BleAddress == 0) peer.BleAddress = old.BleAddress;
-                    }
-                    if (old.Address == peer.Address && old.Port == peer.Port && old.BleAddress == peer.BleAddress && old.ClassicAddress == peer.ClassicAddress)
-                    { old.Seen = DateTime.UtcNow; return; }
-                    _quickPeers.Remove(old);
-                }
-                if (_quickPeers.Count < 40) _quickPeers.Add(peer);
-                StatusText.Text = "已发现设备，点选后核对安全码。";
+                AndroidDiscovery.Observe(_quickPeers, peer);
             };
-            current.Incoming = connection => QuickTransfer(current, null, connection);
+            current.Incoming = (source, connection, wifi) => QuickTransfer(source, null, connection, wifi);
             _quickTimer.Tick += QuickTick;
             _quickTimer.Start();
-            try { await current.Start(receiving, QuickMode.SelectedIndex); }
-            catch (Exception e)
-            {
-                if (_quick != current) return;
-                EndQuick();
-                StatusText.Text = e is IOException ? e.Message : "无法启动，请检查 Wi-Fi 和蓝牙，或换一种连接方式。";
-            }
+            await current.Start(receiving);
+        }
+
+        private void ShowQuickBatch(ReceivedBatch batch)
+        {
+            _received = batch;
+            ShowReceived(batch.Files);
+            ForwardBtn.Content = "共享文件";
+            ForwardBtn.IsEnabled = _manager != null;
+            RelayHint.Text = $"已保存到 CX Drop 临时文件夹  ·  {DataSize(batch.Offer.Total)}";
+            LastBatchPanel.Visibility = Visibility.Visible;
+            StatusText.Text = "";
+        }
+
+        private void ShowQuickSent(int count, bool confirmed)
+        {
+            StatusText.Text = confirmed ? $"已发送 {count} 个文件，对方已确认结束。" : "文件已发出，未收到结束确认。请在 Android 上核实。";
+            if (_shareTarget && confirmed) SharedFilesSent?.Invoke();
         }
 
         private void QuickTarget_Click(object sender, ItemClickEventArgs args)
         {
             var peer = args.ClickedItem as QuickPeer;
-            if (_quick != null && _quickPeers.Contains(peer)) QuickTransfer(_quick, peer, null);
+            if (_quick == null || _operation != null || !_quickPeers.Contains(peer)) return;
+            var source = _quick.Choose(peer);
+            if (source != null) QuickTransfer(source, peer, null);
         }
 
-        private async void QuickTransfer(QuickDiscovery current, QuickPeer target, IFrameChannel connection)
+        private async void QuickTransfer(QuickDiscovery current, QuickPeer target, IFrameChannel connection, WifiOffer wifi = null)
         {
-            if (current != _quick || _operation != null) { connection?.Dispose(); return; }
+            if (_quick?.Owns(current) != true || _operation != null) { connection?.Dispose(); return; }
             using (var operation = new CancellationTokenSource(TimeSpan.FromSeconds(25)))
             {
                 _operation = operation;
@@ -120,10 +125,41 @@ namespace CX_Drop
                 var selected = _selected;
                 bool receiving = target == null;
                 QuickSession session = null;
+                AllianceSession alliance = null;
                 _cancelRequested = false;
                 StatusText.Text = receiving ? "正在读取请求…" : "正在连接 " + target.Name + "…";
                 try
                 {
+                    if (wifi != null || target?.Alliance == true)
+                    {
+                        alliance = new AllianceSession(current.Local, operation, ProgressFor(operation, receiving ? "Wi-Fi 接收中" : "Wi-Fi 发送中"));
+                        if (receiving)
+                        {
+                            operation.CancelAfter(65000);
+                            if (!await AskAsync(operation, "加入互传临时网络？", QuickIdentity.CleanName(wifi.Ssid), "",
+                                "仅在刚刚选择了本机时加入。对方连接等待时间很短，请尽快确认。", false, null, "加入", 10)) return;
+                            operation.CancelAfter(25000);
+                            var host = await current.JoinAlliance(wifi, operation.Token);
+                            var folder = await FileHelper.GetTempFolderAsync();
+                            var staging = ApplicationData.Current.TemporaryFolder;
+                            long limit = FileHelper.GetSizeLimitBytes();
+                            var batch = await Task.Run(() => alliance.Receive(host, wifi, staging, folder, limit, (name, first, count, size) =>
+                                AskAsync(operation, "互传联盟 · 收到文件请求", $"来自 {name}\n{count} 个文件  ·  {DataSize(size)}",
+                                    count == 1 ? first : $"{first} 等 {count} 个文件（对方仅提供首个名称）", "请确认来源，文件将保存到临时文件夹。", true, seconds: 30)));
+                            if (_operation == operation && batch != null) ShowQuickBatch(batch);
+                        }
+                        else
+                        {
+                            var list = await Task.Run(() => alliance.Prepare(selected));
+                            operation.CancelAfter(65000);
+                            if (!await AskAsync(operation, "互传联盟 · 确认发送", $"发往 {target.Name}  ·  {DataSize(list.Total)}",
+                                string.Join("\n", list.Names), "将创建临时 Wi-Fi。请确认接收设备，互传联盟不显示安全码。", false, null, "发送")) return;
+                            operation.CancelAfter(40000);
+                            bool confirmed = await Task.Run(() => current.SendAlliance(target, alliance));
+                            if (_operation == operation) ShowQuickSent(selected.Count, confirmed);
+                        }
+                        return;
+                    }
                     if (!receiving) connection = await current.Connect(target, operation.Token);
                     operation.Token.ThrowIfCancellationRequested();
                     session = current.Session(connection, operation, (name, code, network) =>
@@ -148,30 +184,18 @@ namespace CX_Drop
                         var batch = await Task.Run(() => session.ReceiveAsync(staging, folder, limit, (name, code, offer) =>
                             AskAsync(operation, "核对安全码", $"来自 {QuickIdentity.CleanName(name)}\n{offer.Names.Length} 个文件  ·  {DataSize(offer.Total)}",
                                 string.Join("\n", offer.Names), "确认两台设备上的四位数字相同。", true, code)));
-                        if (_operation != operation || batch == null) return;
-                        _received = batch;
-                        ShowReceived(batch.Files);
-                        ForwardBtn.Content = "共享文件";
-                        ForwardBtn.IsEnabled = _manager != null;
-                        RelayHint.Text = $"已保存到 CX Drop 临时文件夹  ·  {DataSize(batch.Offer.Total)}";
-                        LastBatchPanel.Visibility = Visibility.Visible;
-                        StatusText.Text = "";
+                        if (_operation == operation && batch != null) ShowQuickBatch(batch);
                     }
                     else
                     {
                         await Task.Run(() => session.SendAsync(target.Name, selected));
-                        if (_operation == operation)
-                        {
-                            StatusText.Text = session.Confirmed ? $"已发送 {selected.Count} 个文件，对方已确认结束。" :
-                                "文件已发出，未收到结束确认。请在 Android 上核实。";
-                            if (_shareTarget && session.Confirmed) SharedFilesSent?.Invoke();
-                        }
+                        if (_operation == operation) ShowQuickSent(selected.Count, session.Confirmed);
                     }
                 }
                 catch (Exception ex)
                 {
                     if (_operation != operation) return;
-                    string stage = session?.Stage ?? "连接设备";
+                    string stage = alliance?.Stage ?? session?.Stage ?? "连接设备";
                     string reason = operation.IsCancellationRequested ? "等待超时，请重新发起分享。" :
                         ex is InvalidDataException || ex is IOException || ex is InvalidOperationException ? ex.Message :
                         stage == "保存文件" ? "请检查可用空间和文件夹权限。" : "请保持两台设备的 Wi-Fi 开启后再试。";

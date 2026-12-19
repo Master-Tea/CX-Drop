@@ -20,14 +20,26 @@ namespace CX_Drop
         private DirectPeer _wireless;
         private DirectPeer.Target[] _targets;
         private DirectLink _direct;
-        private bool _openingBrowser;
+        private bool _openingBrowser, _browserSent;
         private readonly DispatcherTimer _linkTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(3) };
+
+        private async void Device_Click(object sender, RoutedEventArgs e)
+        {
+            bool other = sender == OtherDevices;
+            if (!_active || !CanConfigure || other == _otherDevices) return;
+            _otherDevices = other;
+            ++_generation;
+            StatusText.Text = "";
+            LastBatchPanel.Visibility = Visibility.Collapsed;
+            await ApplyModeAsync();
+        }
 
         private async void ModeChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (!_active) return;
+            if (!_active || !_otherDevices || _operation != null) return;
             ++_generation;
             StatusText.Text = "";
+            LastBatchPanel.Visibility = Visibility.Collapsed;
             await ApplyModeAsync();
         }
 
@@ -37,10 +49,10 @@ namespace CX_Drop
             StopNetwork();
             RefreshActions();
             Scroller.ChangeView(null, 0, null, true);
-            if (Mode.SelectedIndex == 1) await StartNetworkAsync();
+            if (Lan) await StartNetworkAsync();
         }
 
-        private void Browser_Click(object sender, RoutedEventArgs e) => Mode.SelectedIndex = 2;
+        private void Browser_Click(object sender, RoutedEventArgs e) => ConnectionMode.SelectedIndex = 1;
         private void StopPeer_Click(object sender, RoutedEventArgs e)
         {
             EndPeer();
@@ -165,7 +177,9 @@ namespace CX_Drop
                 StatusText.Text = "等待对方确认…";
                 await NearbyProtocol.SendAsync(socket.InputStream.AsStreamForRead(), socket.OutputStream.AsStreamForWrite(),
                     peer.Local, remote, files, false, ProgressFor(op, "正在发送"), op);
-                if (_operation == op) StatusText.Text = $"对方已校验并保存 {files.Count} 个文件。";
+                if (_operation != op) return;
+                StatusText.Text = $"对方已校验并保存 {files.Count} 个文件。";
+                if (_shareTarget) SharedFilesSent?.Invoke();
             });
             if (peer == _wireless) EndPeer();
         }
@@ -185,6 +199,7 @@ namespace CX_Drop
             {
                 StopNetwork();
                 StatusText.Text = "直连已结束。";
+                if (_shareTarget && _browserSent) SharedFilesSent?.Invoke();
             }
         }
 
@@ -222,6 +237,7 @@ namespace CX_Drop
             if (_openingBrowser || _direct != null || !CanStartDirect()) return;
             int generation = _generation;
             _openingBrowser = true;
+            _browserSent = false;
             RefreshActions();
             DirectToggle.IsEnabled = false;
             LastBatchPanel.Visibility = HotspotPanel.Visibility = Visibility.Collapsed;
@@ -321,7 +337,11 @@ namespace CX_Drop
                 {
                     StatusText.Text = "已收到 " + saved.Name;
                 }
-                else if (request.Sent) StatusText.Text = "已发送到对方浏览器。";
+                else if (request.Sent)
+                {
+                    _browserSent = true;
+                    StatusText.Text = "已发送到对方浏览器。";
+                }
                 else if (!offer) StatusText.Text = "传输请求已失效，请重新选择文件。";
             });
             if (_direct == link) RestartTimer();

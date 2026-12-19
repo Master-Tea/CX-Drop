@@ -31,13 +31,14 @@ namespace CX_Drop
                 ApplicationData.Current.LocalSettings.Values["TileEnabled"] = TileEnabledToggle.IsOn.ToString();
                 AppShell.Current?.ApplyTile(TileEnabledToggle.IsOn);
             };
+            AndroidProtocol.SelectionChanged += (s, e) => UpdateFields();
             AutoScheduleToggle.Toggled += (s, e) => UpdateFields();
             AutoStopToggle.Toggled += (s, e) => UpdateFields();
             IPModeCombo.SelectionChanged += (s, e) => ShowAddress();
             AdapterTypeCombo.SelectionChanged += (s, e) => ShowAddress();
             var id = Package.Current.Id;
             var version = id.Version;
-            AppVersionText.Text = $"客户端版本：{version.Major}.{version.Minor}.{version.Build}.{version.Revision}";
+            AppVersionText.Text = $"客户端版本：{version.Major}.{version.Minor}.{version.Build}" + (version.Revision == 0 ? "" : "." + version.Revision);
             var system = AnalyticsInfo.VersionInfo;
             ulong.TryParse(system.DeviceFamilyVersion, out var v);
             SystemInfoText.Text = $"{system.DeviceFamily}  {v >> 48}.{(v >> 32) & 65535}.{(v >> 16) & 65535}.{v & 65535}  ·  {id.Architecture}";
@@ -99,6 +100,9 @@ namespace CX_Drop
             var store = ApplicationData.Current.LocalSettings.Values;
             string Read(string key, string fallback) => !defaults && store.ContainsKey(key) ? store[key]?.ToString() ?? fallback : fallback;
             bool Enabled(string key, bool fallback = false) => bool.TryParse(Read(key, fallback.ToString()), out var value) && value;
+            var android = defaults ? new QuickShare.AndroidOptions(0, 0) : QuickShare.AndroidOptions.Load();
+            AndroidProtocol.SelectedIndex = android.Protocol;
+            AndroidNetwork.SelectedIndex = android.Network;
             PortBox.Text = Read("Port", "8080");
             SizeLimitBox.Text = Read("SizeLimitMB", "100");
             IPModeCombo.SelectedIndex = Read("IPMode", "IPv4") == "IPv6" ? 1 : 0;
@@ -119,6 +123,7 @@ namespace CX_Drop
 
         private void UpdateFields()
         {
+            AndroidNetwork.Visibility = AndroidProtocol.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
             TileSpeed.Visibility = TileEnabledToggle.IsOn ? Visibility.Visible : Visibility.Collapsed;
             DurationFields.Visibility = AutoStopToggle.IsOn ? Visibility.Visible : Visibility.Collapsed;
             ScheduleFields.Visibility = AutoScheduleToggle.IsOn ? Visibility.Visible : Visibility.Collapsed;
@@ -174,6 +179,8 @@ namespace CX_Drop
             if ((!int.TryParse(AutoStopValueBox.Text, out var duration) || duration <= 0) && AutoStopToggle.IsOn)
             { Invalid(AutoStopValueBox, "请输入正整数时长"); return; }
             var store = ApplicationData.Current.LocalSettings.Values;
+            store["AndroidProtocol"] = AndroidProtocol.SelectedIndex;
+            store["AndroidNetwork"] = AndroidNetwork.SelectedIndex;
             store["Port"] = port.ToString();
             store["SizeLimitMB"] = mb.ToString();
             store["IPMode"] = IPModeCombo.SelectedIndex == 1 ? "IPv6" : "IPv4";

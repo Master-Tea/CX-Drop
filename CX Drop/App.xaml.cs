@@ -28,7 +28,7 @@ namespace CX_Drop
             window.Activate();
         }
 
-        protected override void OnActivated(IActivatedEventArgs args)
+        protected override async void OnActivated(IActivatedEventArgs args)
         {
             if (args is ToastNotificationActivatedEventArgs toast && toast.Argument == Helpers.IncomingShareToast.Launch)
             {
@@ -37,12 +37,15 @@ namespace CX_Drop
                 AppShell.Current?.RevealIncomingShare();
                 return;
             }
-            // The optional shortcut after import carries no file paths or server commands.
-            if (args is ProtocolActivatedEventArgs protocol && protocol.Uri.OriginalString == "cxdrop-web:files")
+            if (args is ProtocolActivatedEventArgs protocol)
             {
-                var existing = AppShell.Current;
+                bool start = Helpers.ShareFiles.TakeServerRequest(protocol.Uri);
+                if (!start && protocol.Uri.OriginalString != "cxdrop-web:files") return;
                 OpenShell();
-                existing?.ShowHttp();
+                var shell = AppShell.Current;
+                if (shell == null) return;
+                if (start) await shell.ServeSharedFilesAsync();
+                else shell.ShowHttp();
                 return;
             }
             base.OnActivated(args);

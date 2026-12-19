@@ -1,12 +1,16 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" DefaultTargets="Test">
   <!-- Use desktop MSBuild. The harness runs un-packaged and needs no installed app. -->
   <PropertyGroup>
+    <NuGetRoot Condition="'$(NUGET_PACKAGES)' == ''">$(USERPROFILE)\.nuget\packages</NuGetRoot>
+    <NuGetRoot Condition="'$(NUGET_PACKAGES)' != ''">$(NUGET_PACKAGES)</NuGetRoot>
+    <BouncyCastle>$(NuGetRoot)\portable.bouncycastle\1.8.5\lib\net40\BouncyCastle.Crypto.dll</BouncyCastle>
     <FrameworkDir>$(MSBuildProgramFiles32)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8</FrameworkDir>
     <Scratch>$(TEMP)\CXDropNearby-$([System.Guid]::NewGuid().ToString('N'))</Scratch>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="$(FrameworkDir)\System.dll;$(FrameworkDir)\System.Core.dll;$(FrameworkDir)\System.Numerics.dll" />
-    <Compile Include="..\CX Drop\QuickShare\LiveDrop\*.cs;..\CX Drop\QuickShare\*.cs;QuickSmoke.cs;QuickUpgrade.cs;QuickInbound.cs" />
+    <Compile Include="..\CX Drop\QuickShare\LiveDrop\*.cs;..\CX Drop\QuickShare\*.cs;QuickSmoke.cs;QuickUpgrade.cs;QuickInbound.cs;AllianceSmoke.cs" />
+    <Reference Include="$(FrameworkDir)\System.IO.Compression.dll;$(BouncyCastle)" />
     <Reference Include="$(FrameworkDir)\Facades\System.Runtime.dll;$(FrameworkDir)\Facades\System.Runtime.InteropServices.WindowsRuntime.dll" />
     <Reference Include="$(WINDIR)\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.WindowsRuntime.dll" />
     <Reference Include="$(MSBuildProgramFiles32)\Windows Kits\10\UnionMetadata\10.0.19041.0\Windows.winmd" />
@@ -26,6 +30,7 @@
   <Target Name="Test">
     <Error Condition="Exists('$(Scratch)') Or '$(TEMP)' == ''" Text="Expected a new temporary test directory." />
     <MakeDir Directories="$(Scratch)" />
+    <Copy SourceFiles="$(BouncyCastle)" DestinationFolder="$(Scratch)" />
     <Csc DefineConstants="$(TestDefines)" Sources="@(Compile)" References="@(Reference)" CodePage="65001" TargetType="Exe" OutputAssembly="$(Scratch)\NearbySmoke.exe" />
     <Exec Command="&quot;$(Scratch)\NearbySmoke.exe&quot;" />
     <Delete Files="$(Scratch)\NearbySmoke.exe" />

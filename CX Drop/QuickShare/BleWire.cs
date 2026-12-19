@@ -14,7 +14,8 @@ namespace CX_Drop.QuickShare
     {
         public string Name { get; internal set; }
         internal bool ViaBluetooth => BleAddress != 0 || ClassicAddress != 0;
-        public string Route => !ViaBluetooth ? "Wi-Fi" : "蓝牙握手 → Wi-Fi";
+        internal bool Alliance;
+        public string Route => Alliance ? "互传联盟 · Wi-Fi 直连" : !ViaBluetooth ? "Quick Share · 当前网络" : "Quick Share · 蓝牙握手 → Wi-Fi";
         internal string Id, Address;
         internal int Port;
         internal ulong BleAddress, ClassicAddress;

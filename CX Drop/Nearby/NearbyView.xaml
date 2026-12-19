@@ -56,38 +56,19 @@
             </VisualStateGroup>
         </VisualStateManager.VisualStateGroups>
         <Grid x:Name="Surface" HorizontalAlignment="Stretch">
-            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <Grid x:Name="ShareHeader" Style="{StaticResource ExplorerHeader}" Visibility="Collapsed">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <Button x:Name="MenuButton" Background="Transparent" Click="Menu_Click" Width="48" Height="48" Padding="0" AutomationProperties.Name="打开导航菜单">
                     <FontIcon x:Name="MenuGlyph" Glyph="&#xE700;" FontSize="20"/>
                 </Button>
-                <TextBlock Grid.Column="1" Text="快速分享" Style="{StaticResource ExplorerTitle}"/>
-                <Button x:Name="SettingsButton" Grid.Column="2" Background="Transparent" Height="48" Padding="12,0" AutomationProperties.Name="更改传输方式和网络">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock x:Name="ModeTitle" Text="Quick Share" VerticalAlignment="Center"/>
-                        <FontIcon Glyph="&#xE70D;" FontSize="12" Margin="10,0,0,0"/>
-                    </StackPanel>
+                <TextBlock x:Name="ModeTitle" Grid.Column="1" Text="Android 设备" Style="{StaticResource ExplorerTitle}"/>
+                <Button x:Name="SettingsButton" Visibility="Collapsed">
                     <Button.Flyout>
-                        <Flyout Placement="Bottom">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" MaxWidth="224">
-                            <StackPanel>
-                                <ComboBox x:Name="Mode" Header="传输方式" SelectedIndex="3" HorizontalAlignment="Stretch" MinHeight="44">
-                                    <ComboBoxItem Content="CX Drop 直连"/>
-                                    <ComboBoxItem Content="CX Drop 局域网"/>
-                                    <ComboBoxItem Content="浏览器直连"/>
-                                    <ComboBoxItem Content="Quick Share"/>
-                                </ComboBox>
-                                <ComboBox x:Name="QuickMode" Header="网络" SelectedIndex="0" HorizontalAlignment="Stretch" Margin="0,16,0,0" MinHeight="44">
-                                    <ComboBoxItem Content="自动选择"/>
-                                    <ComboBoxItem Content="本机创建临时 Wi-Fi"/>
-                                    <ComboBoxItem Content="仅使用当前网络"/>
-                                </ComboBox>
-                                <TextBlock x:Name="ModeHint" Style="{StaticResource Hint}" Margin="0,12,0,0"/>
-                                <Button Click="SettingsDone_Click" Content="完成" Style="{StaticResource Primary}"/>
-                            </StackPanel>
-                            </ScrollViewer>
-                        </Flyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem Text="Android 设备" Click="Device_Click"/>
+                            <MenuFlyoutItem x:Name="OtherDevices" Text="其他设备" Click="Device_Click"/>
+                        </MenuFlyout>
                     </Button.Flyout>
                 </Button>
             </Grid>
@@ -107,6 +88,12 @@
                                 <Button x:Name="ForwardBtn" Grid.Column="1" Click="Forward_Click" Style="{StaticResource Action}" Margin="4,0,0,0"/>
                             </Grid>
                         </StackPanel>
+                        <ComboBox x:Name="ConnectionMode" Header="连接方式" Visibility="Collapsed" SelectedIndex="0"
+                                  HorizontalAlignment="Stretch" MinHeight="44" Margin="12,12,12,4">
+                            <ComboBoxItem Content="CX Drop 直连"/>
+                            <ComboBoxItem Content="浏览器直连"/>
+                            <ComboBoxItem Content="局域网直连"/>
+                        </ComboBox>
                         <Pivot x:Name="Directions" SelectedIndex="0">
                             <PivotItem Header="发送" Margin="12,0">
                                 <StackPanel x:Name="FilePanel">
@@ -215,7 +202,10 @@
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>
-            <CommandBar Grid.Row="2" x:Name="SelectionActions" Visibility="Collapsed" Style="{StaticResource ExplorerCommands}">
+            <TextBlock x:Name="AndroidFootnote" Grid.Row="2" Margin="10,4,10,8" FontSize="12" TextAlignment="Center"
+                       TextWrapping="Wrap" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
+                       Text="此功能支持Android ™️ Quick Share和互传联盟"/>
+            <CommandBar Grid.Row="3" x:Name="SelectionActions" Visibility="Collapsed" Style="{StaticResource ExplorerCommands}">
                 <CommandBar.Content>
                     <Grid Height="48" VerticalAlignment="Top" Margin="12,0,0,0">
                         <TextBlock x:Name="CommandHint" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
@@ -231,7 +221,7 @@
                     <AppBarButton x:Name="ReselectButton" Label="重新选择文件" Click="Pick_Click"/>
                 </CommandBar.SecondaryCommands>
             </CommandBar>
-            <Grid x:Name="Decisions" Grid.Row="2" Visibility="Collapsed" Style="{StaticResource ExplorerHeader}" Padding="12,2">
+            <Grid x:Name="Decisions" Grid.Row="3" Visibility="Collapsed" Style="{StaticResource ExplorerHeader}" Padding="12,2">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <Button x:Name="AcceptButton" Click="Accept_Click" Content="接收" Style="{StaticResource Primary}" MinHeight="44" Margin="0,0,4,0"/>
                 <Button Click="Decline_Click" Content="拒绝" Grid.Column="1" Margin="4,0,0,0" Style="{StaticResource Action}"/>

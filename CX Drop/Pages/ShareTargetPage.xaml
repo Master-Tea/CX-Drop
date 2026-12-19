@@ -8,12 +8,23 @@
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Padding" Value="8,14"/>
+            <Setter Property="Padding" Value="4,12"/>
         </Style>
         <Style x:Key="Description" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
             <Setter Property="TextWrapping" Value="Wrap"/>
             <Setter Property="Foreground" Value="{ThemeResource SystemControlForegroundBaseMediumHighBrush}"/>
             <Setter Property="Margin" Value="0,4,0,0"/>
+        </Style>
+        <Style x:Key="ChoiceTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="18"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="ChoiceIcon" TargetType="FontIcon">
+            <Setter Property="FontSize" Value="24"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="Foreground" Value="{ThemeResource SystemControlForegroundAccentBrush}"/>
         </Style>
     </Page.Resources>
     <Grid>
@@ -21,37 +32,45 @@
             <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel>
-                    <TextBlock x:Name="TitleText" Text="选择传输方式" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="TitleText" Text="选择分享方式" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="Wrap"/>
                     <TextBlock x:Name="Summary" Text="正在读取文件…" Style="{StaticResource Description}"/>
-                    <ScrollViewer MaxHeight="84" Margin="0,4,0,12" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer MaxHeight="64" Margin="0,4,0,8" VerticalScrollBarVisibility="Auto">
                         <TextBlock x:Name="FileNames" TextWrapping="Wrap"/>
                     </ScrollViewer>
                     <StackPanel x:Name="Choices" Visibility="Collapsed">
-                        <Button Style="{StaticResource Choice}" Click="Http_Click" AutomationProperties.Name="HTTP 网页传输，添加到网页文件列表">
+                        <Button x:Name="QuickButton" Style="{StaticResource Choice}" Click="Quick_Click" AutomationProperties.Name="分享给 Android 设备">
                             <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                <FontIcon Glyph="&#xE774;" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" FontSize="24" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Text="HTTP 网页传输" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                    <TextBlock Text="复制到网页文件列表。同一网络的设备用浏览器下载。若服务器已启动，文件会立即在网页上可见。" Style="{StaticResource Description}"/>
+                                <FontIcon Style="{StaticResource ChoiceIcon}" Glyph="&#xE8EA;"/>
+                                <StackPanel Margin="38,0,0,0">
+                                    <TextBlock Text="分享给 Android 设备" Style="{StaticResource ChoiceTitle}"/>
+                                    <TextBlock x:Name="AndroidHint" Style="{StaticResource Description}"/>
                                 </StackPanel>
                             </Grid>
                         </Button>
-                        <Border Height="1" Background="{ThemeResource SystemControlBackgroundBaseLowBrush}" Margin="8,0"/>
-                        <Button x:Name="QuickButton" Style="{StaticResource Choice}" Click="Quick_Click" AutomationProperties.Name="快速分享，直接发送给附近的 Android 设备">
+                        <Border Height="1" Background="{ThemeResource SystemControlBackgroundBaseLowBrush}"/>
+                        <Button x:Name="OtherButton" Style="{StaticResource Choice}" Click="Quick_Click" AutomationProperties.Name="分享给其他设备">
                             <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                <FontIcon Glyph="&#xE724;" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" FontSize="24" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,2,0,0"/>
-                                <StackPanel Grid.Column="1">
-                                    <TextBlock Text="快速分享" FontSize="18" FontWeight="SemiBold"/>
-                                    <TextBlock Text="查找附近的 Android 设备，核对安全码后通过 Wi-Fi 发送。无需打开网页，文件不会加入 HTTP 列表。" Style="{StaticResource Description}"/>
+                                <FontIcon Style="{StaticResource ChoiceIcon}" Glyph="&#xE770;"/>
+                                <StackPanel Margin="38,0,0,0">
+                                    <TextBlock Text="分享给其他设备" Style="{StaticResource ChoiceTitle}"/>
+                                    <TextBlock Text="CX Drop 直连、浏览器直连或局域网直连。" Style="{StaticResource Description}"/>
+                                </StackPanel>
+                            </Grid>
+                        </Button>
+                        <Border Height="1" Background="{ThemeResource SystemControlBackgroundBaseLowBrush}"/>
+                        <Button Style="{StaticResource Choice}" Click="Http_Click" AutomationProperties.Name="创建 HTTP 服务器，由其他设备自行下载">
+                            <Grid>
+                                <FontIcon Style="{StaticResource ChoiceIcon}" Glyph="&#xE774;"/>
+                                <StackPanel Margin="38,0,0,0">
+                                    <TextBlock Text="创建 HTTP 服务器" Style="{StaticResource ChoiceTitle}"/>
+                                    <TextBlock Text="由同一网络的设备自行下载。文件将复制到网页列表，列表中的其他文件也会可见。" Style="{StaticResource Description}"/>
                                 </StackPanel>
                             </Grid>
                         </Button>
                     </StackPanel>
                     <ProgressBar x:Name="Busy" IsIndeterminate="True" Margin="0,10"/>
                     <TextBlock x:Name="Feedback" Style="{StaticResource Description}" AutomationProperties.LiveSetting="Polite" IsTextSelectionEnabled="True"/>
-                    <Button x:Name="OpenHttp" Visibility="Collapsed" Content="打开 HTTP 网页传输" Click="OpenHttp_Click" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" MinHeight="44" Margin="0,16,0,0"/>
+                    <Button x:Name="OpenHttp" Visibility="Collapsed" Content="重新打开 HTTP 服务器" Click="OpenHttp_Click" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" MinHeight="44" Margin="0,16,0,0"/>
                 </StackPanel>
             </ScrollViewer>
             <Button Grid.Row="1" x:Name="ExitButton" Content="取消" Click="Exit_Click" HorizontalAlignment="Stretch" MinHeight="44" Margin="0,12,0,0"/>

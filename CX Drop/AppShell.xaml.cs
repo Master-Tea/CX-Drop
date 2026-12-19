@@ -54,7 +54,7 @@ namespace CX_Drop
             ActionIcon.Glyph = settings ? "\uE72B" : quick == null ? "\uE72C" : "\uE70D";
             ActionIcon.Margin = new Thickness(quick == null ? 0 : 8, 0, 0, 0);
             HeaderAction.IsEnabled = quick == null || quick.CanConfigure;
-            var hint = settings ? "返回" : quick == null ? "刷新文件列表" : "选择传输方式和网络";
+            var hint = settings ? "返回" : quick == null ? "刷新文件列表" : "选择 Android 设备或其他设备";
             ToolTipService.SetToolTip(HeaderAction, hint);
             AutomationProperties.SetName(HeaderAction, hint);
         }
@@ -87,6 +87,13 @@ namespace CX_Drop
         private async void Quick_Click(object sender, RoutedEventArgs e) => await SwitchAsync(typeof(QuickPage));
         private async void Settings_Click(object sender, RoutedEventArgs e) => await SwitchAsync(typeof(SettingsPage));
         internal async void ShowHttp() => await SwitchAsync(typeof(MainPage));
+        internal async Task ServeSharedFilesAsync()
+        {
+            await SwitchAsync(typeof(MainPage));
+            if (!(ContentFrame.Content is MainPage page)) return;
+            await page.RefreshFileListAsync();
+            if (ContentFrame.Content == page && !page.ServerRunning && !page.ServerBusy) await page.StartServerAsync();
+        }
         internal Task SendSelectionAsync(IReadOnlyList<FileItem> items) => SwitchAsync(typeof(QuickPage), items);
         internal bool ServerRunning => http?.ServerRunning == true;
         internal void ApplyTile(bool enabled)

@@ -9,7 +9,7 @@ using Windows.Storage;
 namespace CX_Drop.Helpers
 {
     // The system owns these file handles until the ShareOperation finishes.
-    // Quick Share reads them in place. Only the explicit HTTP choice publishes copies.
+    // Device transfers read them in place. Only the HTTP choice publishes copies.
     internal static class ShareFiles
     {
         internal static IReadOnlyList<StorageFile> FromStorageItems(IReadOnlyList<IStorageItem> items)
@@ -17,6 +17,25 @@ namespace CX_Drop.Helpers
             if (items == null || items.Count == 0) throw new InvalidDataException("没有收到文件，请在来源应用中重新选择。");
             if (items.Any(i => !(i is StorageFile))) throw new InvalidDataException("不能直接分享文件夹。请打开文件夹，选择其中的文件。");
             return items.Cast<StorageFile>().ToArray();
+        }
+
+        // Only a completed, explicit HTTP share can authorize starting the server.
+        // LocalSettings also works when Windows activates the main view cold.
+        internal static Uri RequestServer()
+        {
+            var uri = new Uri("cxdrop-web:share-" + Guid.NewGuid().ToString("N"));
+            var store = ApplicationData.Current.LocalSettings.Values;
+            store["HttpShareExpiry"] = DateTime.UtcNow.AddMinutes(1).Ticks;
+            store["HttpShareUri"] = uri.OriginalString;
+            return uri;
+        }
+
+        internal static bool TakeServerRequest(Uri uri)
+        {
+            var store = ApplicationData.Current.LocalSettings.Values;
+            if (!store.TryGetValue("HttpShareUri", out object value) || value as string != uri.OriginalString) return false;
+            store.Remove("HttpShareUri");
+            return store.TryGetValue("HttpShareExpiry", out object stamp) && stamp is long expiry && expiry >= DateTime.UtcNow.Ticks;
         }
 
         private static async Task CheckSize(StorageFile file, long limit)
