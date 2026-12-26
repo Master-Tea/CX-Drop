@@ -1,7 +1,6 @@
 <Page x:Class="CX_Drop.Pages.ShareTargetPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-      xmlns:local="using:CX_Drop"
       Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
     <Page.Resources>
         <Style x:Key="Choice" TargetType="Button">
@@ -38,11 +37,11 @@
                         <TextBlock x:Name="FileNames" TextWrapping="Wrap"/>
                     </ScrollViewer>
                     <StackPanel x:Name="Choices" Visibility="Collapsed">
-                        <Button x:Name="QuickButton" Style="{StaticResource Choice}" Click="Quick_Click" AutomationProperties.Name="分享给 Android 设备">
+                        <Button x:Name="QuickButton" Style="{StaticResource Choice}" Click="Quick_Click" AutomationProperties.Name="传输至安卓/Windows PC/Mac 设备">
                             <Grid>
                                 <FontIcon Style="{StaticResource ChoiceIcon}" Glyph="&#xE8EA;"/>
                                 <StackPanel Margin="38,0,0,0">
-                                    <TextBlock Text="分享给 Android 设备" Style="{StaticResource ChoiceTitle}"/>
+                                    <TextBlock Text="传输至安卓/Windows PC/Mac 设备" Style="{StaticResource ChoiceTitle}"/>
                                     <TextBlock x:Name="AndroidHint" Style="{StaticResource Description}"/>
                                 </StackPanel>
                             </Grid>
@@ -70,11 +69,12 @@
                     </StackPanel>
                     <ProgressBar x:Name="Busy" IsIndeterminate="True" Margin="0,10"/>
                     <TextBlock x:Name="Feedback" Style="{StaticResource Description}" AutomationProperties.LiveSetting="Polite" IsTextSelectionEnabled="True"/>
-                    <Button x:Name="OpenHttp" Visibility="Collapsed" Content="重新打开 HTTP 服务器" Click="OpenHttp_Click" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" MinHeight="44" Margin="0,16,0,0"/>
+                    <Button x:Name="OpenHttp" Visibility="Collapsed" Content="重新打开 HTTP 服务器" Click="OpenHttp_Click" Style="{StaticResource DropAccentButton}" HorizontalAlignment="Stretch" MinHeight="44" Margin="0,16,0,0"/>
                 </StackPanel>
             </ScrollViewer>
             <Button Grid.Row="1" x:Name="ExitButton" Content="取消" Click="Exit_Click" HorizontalAlignment="Stretch" MinHeight="44" Margin="0,12,0,0"/>
         </Grid>
-        <local:NearbyView x:Name="Quick" Visibility="Collapsed"/>
+        <!-- Collapsed controls are still constructed by the phone's XAML loader. -->
+        <Border x:Name="QuickHost"/>
     </Grid>
 </Page>

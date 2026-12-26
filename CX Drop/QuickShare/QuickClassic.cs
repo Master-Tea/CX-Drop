@@ -10,6 +10,7 @@ using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Rfcomm;
 using Windows.Devices.Enumeration;
 using Windows.Networking.Sockets;
+using CX_Drop.Nearby;
 
 namespace CX_Drop.QuickShare
 {
@@ -28,10 +29,14 @@ namespace CX_Drop.QuickShare
             this.report = report;
             watcher = DeviceInformation.CreateWatcher(BluetoothDevice.GetDeviceSelectorFromPairingState(false),
                 new[] { AddressKey }, DeviceInformationKind.AssociationEndpoint);
-            watcher.Added += Added;
-            watcher.Updated += Updated;
-            watcher.Removed += Removed;
-            watcher.Start();
+            try
+            {
+                watcher.Added += Added;
+                watcher.Updated += Updated;
+                watcher.Removed += Removed;
+                watcher.Start();
+            }
+            catch { Dispose(); throw; }
         }
 
         internal static QuickPeer Decode(string value, string address)
@@ -63,8 +68,8 @@ namespace CX_Drop.QuickShare
             lock (candidates)
             {
                 if (closed || candidates.Count >= 128) return;
-                candidates[device.Id] = device;
-                Inspect(device);
+                try { candidates[device.Id] = device; Inspect(device); }
+                catch (Exception) { /* The device may already have disappeared. */ }
             }
         }
 
@@ -72,14 +77,24 @@ namespace CX_Drop.QuickShare
         {
             lock (candidates)
             {
-                DeviceInformation device;
-                if (closed || !candidates.TryGetValue(change.Id, out device)) return;
-                try { device.Update(change); Inspect(device); } catch { /* Device disappeared. */ }
+                try
+                {
+                    if (closed || !candidates.TryGetValue(change.Id, out var device)) return;
+                    device.Update(change);
+                    Inspect(device);
+                }
+                catch { /* Device disappeared. */ }
             }
         }
 
         private void Removed(DeviceWatcher source, DeviceInformationUpdate change)
-        { lock (candidates) candidates.Remove(change.Id); }
+        {
+            lock (candidates)
+            {
+                try { if (!closed) candidates.Remove(change.Id); }
+                catch (Exception) { /* The watcher has stopped. */ }
+            }
+        }
 
         internal static async Task<IFrameChannel> Connect(ulong address, CancellationToken token)
         {
@@ -106,9 +121,9 @@ namespace CX_Drop.QuickShare
         public void Dispose()
         {
             lock (candidates) { if (closed) return; closed = true; candidates.Clear(); }
-            watcher.Added -= Added;
-            watcher.Updated -= Updated;
-            watcher.Removed -= Removed;
+            TransferCleanup.Try(() => watcher.Added -= Added);
+            TransferCleanup.Try(() => watcher.Updated -= Updated);
+            TransferCleanup.Try(() => watcher.Removed -= Removed);
             try { watcher.Stop(); } catch { }
         }
     }

@@ -33,12 +33,16 @@ namespace CX_Drop.Nearby
         private volatile bool _closed;
         private bool _opening;
         private bool _transferring;
-        public NearbyPeer Local { get; } = new NearbyPeer("", AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Desktop", false);
+        public NearbyPeer Local { get; }
         public event Action<string> Status;
         public event Action<string> Failed;
         public event Action<StreamSocket> Incoming;
 
-        public DirectPeer(CoreDispatcher dispatcher) { _dispatcher = dispatcher; }
+        public DirectPeer(CoreDispatcher dispatcher, string displayName)
+        {
+            _dispatcher = dispatcher;
+            Local = new NearbyPeer("", AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Desktop", false, name: displayName);
+        }
 
         internal sealed class Target
         {
@@ -91,8 +95,9 @@ namespace CX_Drop.Nearby
         private void AdChanged(WiFiDirectServiceAdvertiser sender, object args)
         {
             if (_closed) return;
-            if (sender.AdvertisementStatus == WiFiDirectServiceAdvertisementStatus.Aborted)
-                Fail("本机无法广播直连服务。请打开 Wi-Fi 或使用浏览器直连。");
+            try { if (sender.AdvertisementStatus != WiFiDirectServiceAdvertisementStatus.Aborted) return; }
+            catch (Exception) { /* The adapter became unavailable. */ }
+            Fail("本机无法广播直连服务。请打开 Wi-Fi 或使用浏览器直连。");
         }
 
         private async void Requested(WiFiDirectServiceAdvertiser sender, WiFiDirectServiceSessionRequestedEventArgs args)
@@ -110,43 +115,42 @@ namespace CX_Drop.Nearby
                 });
             }
             catch { Fail("接收请求已失效，请重新等待接收。"); }
-            finally { if (!handled) request?.Dispose(); }
+            finally { if (!handled) TransferCleanup.Try(() => request?.Dispose()); }
         }
 
         private async void OpenReceiver(WiFiDirectServiceSessionRequest request)
         {
-            using (request)
+            try
             {
-                try
+                // Opening a transport does not grant permission to store files.
+                // The user sees the sender, names and sizes before any payload.
+                Status?.Invoke("正在建立 Wi-Fi 直连…");
+                using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token))
                 {
-                    // Opening a transport does not grant permission to store files.
-                    // The user sees the sender, names and sizes before any payload.
-                    Status?.Invoke("正在建立 Wi-Fi 直连…");
-                    using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token))
-                    {
-                        deadline.CancelAfter(TimeSpan.FromSeconds(45));
-                        var session = await _advertiser.ConnectAsync(request.DeviceInformation).AsTask(deadline.Token);
-                        if (_closed) { session?.Dispose(); return; }
-                        _session = session;
-                        session.SessionStatusChanged += SessionChanged;
-                        var pair = session.GetConnectionEndpointPairs().First(p => p.LocalHostName != null && p.RemoteHostName != null);
-                        _remote = pair.RemoteHostName.CanonicalName;
-                        _listener = new StreamSocketListener();
-                        _listener.ConnectionReceived += Connected;
-                        await _listener.BindEndpointAsync(pair.LocalHostName, FilePort).AsTask(deadline.Token);
-                        if (_closed) return;
-                        await session.AddStreamSocketListenerAsync(_listener).AsTask(deadline.Token);
-                        await Task.Delay(TimeSpan.FromSeconds(25), _lifetime.Token);
-                        if (!_transferring) Fail("对方未开始传输，请重试。");
-                    }
+                    deadline.CancelAfter(TimeSpan.FromSeconds(45));
+                    var session = await _advertiser.ConnectAsync(request.DeviceInformation).AsTask(deadline.Token);
+                    if (_closed) { session?.Dispose(); return; }
+                    _session = session;
+                    session.SessionStatusChanged += SessionChanged;
+                    var pair = session.GetConnectionEndpointPairs().First(p => p.LocalHostName != null && p.RemoteHostName != null);
+                    _remote = pair.RemoteHostName.CanonicalName;
+                    _listener = new StreamSocketListener();
+                    _listener.ConnectionReceived += Connected;
+                    await _listener.BindEndpointAsync(pair.LocalHostName, FilePort).AsTask(deadline.Token);
+                    if (_closed) return;
+                    await session.AddStreamSocketListenerAsync(_listener).AsTask(deadline.Token);
+                    await Task.Delay(TimeSpan.FromSeconds(25), _lifetime.Token);
+                    if (!_transferring) Fail("对方未开始传输，请重试。");
                 }
-                catch { Fail("无法与发送方建立直连。请重新等待接收，或切换到浏览器直连。"); }
             }
+            catch { Fail("无法与发送方建立直连。请重新等待接收，或切换到浏览器直连。"); }
+            finally { TransferCleanup.Try(() => request?.Dispose()); }
         }
 
         private async void Connected(StreamSocketListener sender, StreamSocketListenerConnectionReceivedEventArgs args)
         {
-            var socket = args.Socket;
+            var socket = TransferCleanup.AcceptedSocket(args);
+            if (socket == null) return;
             bool handled = false;
             try
             {
@@ -160,7 +164,7 @@ namespace CX_Drop.Nearby
                 });
             }
             catch { Fail("发送方已断开。"); }
-            finally { if (!handled) socket.Dispose(); }
+            finally { if (!handled) TransferCleanup.Try(socket.Dispose); }
         }
 
         public async Task<NearbyPeer> ConnectAsync(Target target, StreamSocket socket, CancellationToken ct)
@@ -197,15 +201,21 @@ namespace CX_Drop.Nearby
 
         private void RemotePort(WiFiDirectServiceSession sender, WiFiDirectServiceRemotePortAddedEventArgs args)
         {
-            if (_closed || args.Protocol != WiFiDirectServiceIPProtocol.Tcp) return;
-            var pair = args.EndpointPairs.FirstOrDefault(p => p.RemoteHostName != null && p.RemoteServiceName == FilePort);
-            if (pair != null) _port.TrySetResult(pair);
+            try
+            {
+                if (_closed || args.Protocol != WiFiDirectServiceIPProtocol.Tcp) return;
+                var pair = args.EndpointPairs.FirstOrDefault(p => p.RemoteHostName != null && p.RemoteServiceName == FilePort);
+                if (pair != null) _port.TrySetResult(pair);
+            }
+            catch (Exception) { Fail("无法获取直连端口，请重新连接。"); }
         }
 
         private void SessionChanged(WiFiDirectServiceSession sender, object e)
         {
-            if (!_closed && !_transferring && sender.Status == WiFiDirectServiceSessionStatus.Closed)
-                Fail("连接已结束，请重新查找对方。");
+            if (_closed || _transferring) return;
+            try { if (sender.Status != WiFiDirectServiceSessionStatus.Closed) return; }
+            catch (Exception) { /* The session has already closed. */ }
+            Fail("连接已结束，请重新查找对方。");
         }
 
         private async void Fail(string message)
@@ -219,24 +229,24 @@ namespace CX_Drop.Nearby
         {
             if (_closed) return;
             _closed = true;
-            _lifetime.Cancel();
+            TransferCleanup.Try(_lifetime.Cancel);
             _lifetime.Dispose();
             _port.TrySetCanceled();
             if (_listener != null)
             {
-                _listener.ConnectionReceived -= Connected;
-                _listener.Dispose();
+                TransferCleanup.Try(() => _listener.ConnectionReceived -= Connected);
+                TransferCleanup.Try(_listener.Dispose);
             }
             if (_session != null)
             {
-                _session.SessionStatusChanged -= SessionChanged;
-                _session.RemotePortAdded -= RemotePort;
-                _session.Dispose();
+                TransferCleanup.Try(() => _session.SessionStatusChanged -= SessionChanged);
+                TransferCleanup.Try(() => _session.RemotePortAdded -= RemotePort);
+                TransferCleanup.Try(_session.Dispose);
             }
             if (_advertiser != null)
             {
-                _advertiser.SessionRequested -= Requested;
-                _advertiser.AdvertisementStatusChanged -= AdChanged;
+                TransferCleanup.Try(() => _advertiser.SessionRequested -= Requested);
+                TransferCleanup.Try(() => _advertiser.AdvertisementStatusChanged -= AdChanged);
                 try { _advertiser.Stop(); } catch { }
             }
         }

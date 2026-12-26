@@ -34,8 +34,8 @@ internal static partial class NearbySmoke
             await listener.BindEndpointAsync(host, "");
             await client.ConnectAsync(host, listener.Information.LocalPort);
             using (var server = await ready.Task)
-            using (a.Token.Register(client.Dispose))
-            using (b.Token.Register(server.Dispose))
+            using (a.Token.CloseOnCancel(client))
+            using (b.Token.CloseOnCancel(server))
             {
                 var receiving = receive(server.InputStream.AsStreamForRead(), server.OutputStream.AsStreamForWrite(), b);
                 var sending = send(client.InputStream.AsStreamForRead(), client.OutputStream.AsStreamForWrite(), a);
@@ -154,8 +154,29 @@ internal static partial class NearbySmoke
         Console.WriteLine("PASS UDP discovery packet, relay flag, source address");
     }
 
+    private sealed class ClosedSocket : IDisposable
+    {
+        internal int Attempts;
+        public void Dispose() { Attempts++; throw new ObjectDisposedException("Radio disconnected"); }
+    }
+
+    private static void TestCancellation()
+    {
+        var socket = new ClosedSocket();
+        using (var stop = new CancellationTokenSource())
+        {
+            bool notified = false;
+            using (stop.Token.Register(() => notified = true))
+            using (stop.Token.CloseOnCancel(socket)) stop.Cancel();
+            Check(notified && socket.Attempts == 1, "A closed socket interrupted cancellation");
+            using (stop.Token.CloseOnCancel(socket)) Check(socket.Attempts == 2, "Missed late registration");
+        }
+        Console.WriteLine("PASS transfer cleanup after radio disconnect and late cancellation registration");
+    }
+
     private static async Task Run(string root)
     {
+        TestCancellation();
         await Discovery();
         Check(NearbyNetwork.IsNeighbor("10.16.3.8", 23, "10.16.2.10"), "Local address rejected");
         foreach (var other in new[] { "10.16.4.9", "10.16.3.8", "127.0.0.1", "::1", "invalid", "10.16.3.1:2" })
@@ -208,6 +229,8 @@ internal static partial class NearbySmoke
         await TestShareTarget(folder);
         await TestQuickAsync();
         await TestAllianceAsync();
+        await TestNearShare();
+        await TestAirDrop();
         Check(File.ReadAllText(Path.Combine(inbox.Path, files[0].Name)) == "original", "Existing content overwritten");
     }
 

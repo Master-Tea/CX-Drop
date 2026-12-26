@@ -76,7 +76,7 @@
                     <TextBlock x:Name="PageTitle" Grid.Column="1" Style="{StaticResource ExplorerTitle}"/>
                     <Button x:Name="HeaderAction" Grid.Column="2" Click="Header_Click" Background="Transparent" Padding="10,0" MinHeight="48" MinWidth="48" BorderThickness="0">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock x:Name="ActionText" MaxWidth="100" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="ActionText" MaxWidth="128" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                             <FontIcon x:Name="ActionIcon" FontSize="16"/>
                         </StackPanel>
                     </Button>

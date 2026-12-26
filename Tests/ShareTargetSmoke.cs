@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using CX_Drop.Helpers;
 
@@ -28,20 +29,29 @@ internal static partial class NearbySmoke
 
     private static async Task TestShareTarget(StorageFolder root)
     {
+        Check(!ShareFiles.TakeServerRequest(null) && !ShareFiles.TakeServerRequest(new Uri("files", UriKind.Relative)),
+            "Incomplete activation should not start the server");
         var web = await root.CreateFolderAsync("http-share");
         var other = await root.CreateFolderAsync("other-sender");
         var second = await other.CreateFileAsync(files[0].Name);
         File.WriteAllText(second.Path, "different");
         await TestPendingQueue(web, other, second);
-        var incoming = ShareFiles.FromStorageItems(new IStorageItem[] {files[0], second, files[1]});
+        var package = new DataPackage();
+        package.SetStorageItems(new IStorageItem[] {files[0], second, files[1]}, true);
+        var data = package.GetView();
+        var incoming = await Task.Run(() => ShareFiles.ReadAsync(data));
         Check(incoming[0].Path == files[0].Path && incoming[1].Path == second.Path && incoming[2].Path == files[1].Path &&
             !Directory.EnumerateFileSystemEntries(web.Path).Any(), "Quick should use only the original handles and never publish them");
+        var text = new DataPackage();
+        text.SetText("unsupported");
+        try { await ShareFiles.ReadAsync(text.GetView()); throw new Exception("Accepted a text-only share"); }
+        catch (InvalidDataException) { }
         foreach (var bad in new[] {new IStorageItem[0], new IStorageItem[] {files[0], other}})
         {
             try { ShareFiles.FromStorageItems(bad); throw new Exception("Accepted a folder or empty share"); }
             catch (InvalidDataException) { }
         }
-        Console.WriteLine("PASS share target: preserve original handles, reject folders and empty shares");
+        Console.WriteLine("PASS share target: read WinRT file package on worker, preserve original handles, reject text, folders and empty shares");
         try
         {
             await ShareFiles.ImportHttpAsync(incoming, staging, web, 1, i => { }, CancellationToken.None);

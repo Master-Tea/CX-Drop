@@ -25,10 +25,13 @@ namespace CX_Drop
         {
             InitializeComponent();
             LoadSettings(false);
+            NameMode.SelectionChanged += (s, e) => PreviewName();
+            CustomName.TextChanged += (s, e) => { if (NameMode.SelectedIndex == TransferName.Custom) PreviewName(); };
             TileEnabledToggle.Toggled += (s, e) =>
             {
                 UpdateFields();
-                ApplicationData.Current.LocalSettings.Values["TileEnabled"] = TileEnabledToggle.IsOn.ToString();
+                try { ApplicationData.Current.LocalSettings.Values["TileEnabled"] = TileEnabledToggle.IsOn.ToString(); }
+                catch (Exception) { SaveHint.Text = "无法保存磁贴设置，请检查可用空间"; return; }
                 AppShell.Current?.ApplyTile(TileEnabledToggle.IsOn);
             };
             AndroidProtocol.SelectionChanged += (s, e) => UpdateFields();
@@ -40,6 +43,7 @@ namespace CX_Drop
             var version = id.Version;
             AppVersionText.Text = $"客户端版本：{version.Major}.{version.Minor}.{version.Build}" + (version.Revision == 0 ? "" : "." + version.Revision);
             var system = AnalyticsInfo.VersionInfo;
+            CloseToBackgroundToggle.Visibility = MainPage.SupportsDesktopClose ? Visibility.Visible : Visibility.Collapsed;
             ulong.TryParse(system.DeviceFamilyVersion, out var v);
             SystemInfoText.Text = $"{system.DeviceFamily}  {v >> 48}.{(v >> 32) & 65535}.{(v >> 16) & 65535}.{v & 65535}  ·  {id.Architecture}";
         }
@@ -48,6 +52,7 @@ namespace CX_Drop
         {
             base.OnNavigatedTo(e);
             active = true;
+            PreviewName();
             // Do the full adapter enumeration off the UI thread. The controls
             // stay in place: only the selected address label is updated.
             var network = Task.Run<Dictionary<string, string>>(() => ReadAddresses());
@@ -95,12 +100,29 @@ namespace CX_Drop
                 ? new TimeSpan(t.Hours, t.Minutes, 0) : TimeSpan.FromHours(fallback);
         }
 
+        private int nameRequest;
+        private async void PreviewName()
+        {
+            if (!active) return;
+            int request = ++nameRequest;
+            int mode = NameMode.SelectedIndex;
+            CustomName.Visibility = mode == TransferName.Custom ? Visibility.Visible : Visibility.Collapsed;
+            NamePreview.Text = "正在读取名称…";
+            var name = await TransferName.ResolveAsync(mode, CustomName.Text);
+            if (!active || request != nameRequest) return;
+            NamePreview.Text = name.Length > 0 ? "显示为：" + name : mode == TransferName.Custom ? "请输入名称。" :
+                mode == TransferName.Account ? "无法读取账户名称，将显示 CX Drop。请检查系统的账户信息权限。" : "无法读取设备名称，将显示 CX Drop。";
+        }
+
         private void LoadSettings(bool defaults)
         {
             var store = ApplicationData.Current.LocalSettings.Values;
-            string Read(string key, string fallback) => !defaults && store.ContainsKey(key) ? store[key]?.ToString() ?? fallback : fallback;
+            string Read(string key, string fallback) => !defaults && store.TryGetValue(key, out var value) ? value?.ToString() ?? fallback : fallback;
             bool Enabled(string key, bool fallback = false) => bool.TryParse(Read(key, fallback.ToString()), out var value) && value;
             var android = defaults ? new QuickShare.AndroidOptions(0, 0) : QuickShare.AndroidOptions.Load();
+            StartupPageCombo.SelectedIndex = !defaults && App.StartOnQuickShare ? 1 : 0;
+            NameMode.SelectedIndex = !defaults && store.TryGetValue(TransferName.ModeKey, out var mode) ? TransferName.Mode(mode) : TransferName.Device;
+            CustomName.Text = TransferName.Clean(Read(TransferName.CustomKey, ""));
             AndroidProtocol.SelectedIndex = android.Protocol;
             AndroidNetwork.SelectedIndex = android.Network;
             PortBox.Text = Read("Port", "8080");
@@ -133,13 +155,23 @@ namespace CX_Drop
 
         private async void Time_Click(object sender, RoutedEventArgs e)
         {
-            bool first = sender == StartTime;
-            var picker = new TimePickerFlyout { ClockIdentifier = "24HourClock", Time = first ? start : end };
-            var result = await picker.ShowAtAsync((FrameworkElement)sender);
-            if (!result.HasValue || !active) return;
-            if (first) start = result.Value; else end = result.Value;
-            UpdateFields();
+            if (!active || pickingTime) return;
+            pickingTime = true;
+            try
+            {
+                bool first = sender == StartTime;
+                var picker = new TimePickerFlyout { ClockIdentifier = "24HourClock", Time = first ? start : end };
+                var result = await picker.ShowAtAsync((FrameworkElement)sender);
+                if (!result.HasValue || !active) return;
+                if (first) start = result.Value; else end = result.Value;
+                UpdateFields();
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception) { if (active) SaveHint.Text = "无法打开时间选择器"; }
+            finally { pickingTime = false; }
         }
+
+        private bool pickingTime;
 
         private async Task LoadPathAsync()
         {
@@ -163,6 +195,7 @@ namespace CX_Drop
 
         private async Task FolderError(Exception ex)
         {
+            if (!active) return;
             await new LegacyDialog { Title = "无法更改临时文件夹", Content = ex.Message, CloseButtonText = "确定" }.ShowAsync();
         }
 
@@ -174,11 +207,23 @@ namespace CX_Drop
 
         private void Save_Click(object sender, RoutedEventArgs e)
         {
+            if (!active) return;
+            try { SaveSettings(); }
+            catch (Exception) { SaveHint.Text = "无法保存设置，请检查可用空间"; }
+        }
+
+        private void SaveSettings()
+        {
+            var custom = TransferName.Clean(CustomName.Text);
+            if (NameMode.SelectedIndex == TransferName.Custom && custom.Length == 0)
+            { Invalid(CustomName, "请输入自定义名称"); return; }
             if (!int.TryParse(PortBox.Text, out var port) || port < 1 || port > 65535) { Invalid(PortBox, "端口应为 1–65535"); return; }
             if (!int.TryParse(SizeLimitBox.Text, out var mb) || mb < 0) { Invalid(SizeLimitBox, "请输入非负整数"); return; }
             if ((!int.TryParse(AutoStopValueBox.Text, out var duration) || duration <= 0) && AutoStopToggle.IsOn)
             { Invalid(AutoStopValueBox, "请输入正整数时长"); return; }
             var store = ApplicationData.Current.LocalSettings.Values;
+            store[TransferName.CustomKey] = custom;
+            store[TransferName.ModeKey] = TransferName.Mode(NameMode.SelectedIndex);
             store["AndroidProtocol"] = AndroidProtocol.SelectedIndex;
             store["AndroidNetwork"] = AndroidNetwork.SelectedIndex;
             store["Port"] = port.ToString();
@@ -195,6 +240,7 @@ namespace CX_Drop
             store["AutoStopEnabled"] = AutoStopToggle.IsOn.ToString();
             store["AutoStopValue"] = duration > 0 ? duration.ToString() : "2";
             store["AutoStopUnit"] = AutoStopUnitCombo.SelectedIndex == 1 ? "小时" : "分钟";
+            App.StartOnQuickShare = StartupPageCombo.SelectedIndex == 1;
             SaveHint.Text = "已保存";
         }
 
@@ -207,7 +253,7 @@ namespace CX_Drop
 
         private void Back_Click(object sender, RoutedEventArgs e)
         {
-            if (Frame.CanGoBack) Frame.GoBack();
+            if (Frame?.CanGoBack == true) Frame.GoBack();
             else AppShell.Current?.ShowHttp();
         }
 

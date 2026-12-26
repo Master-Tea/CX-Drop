@@ -91,7 +91,7 @@ internal static partial class NearbySmoke
         Check(id == Pc.Id && DirectPeer.ParseId(Encoding.ASCII.GetBytes("CX0/" + Pc.Id)) == null &&
             DirectPeer.ParseId(Encoding.ASCII.GetBytes("CX1/bad")) == null, "Invalid discovery metadata");
         Console.WriteLine("PASS WFDS discovery metadata and session ID");
-        var web = new DirectExchange(new[] { files[0] }, bytes.Length, staging, inbox);
+        var web = new DirectExchange(new[] { files[0] }, bytes.Length, staging, inbox, "A&B <phone>");
         string root = web.Path;
         var denied = await Request(web, "GET", "/", 403);
         Check(!denied.Contains(root) && !denied.Contains(files[0].Name), "Rejected bookmark exposed files");
@@ -102,6 +102,7 @@ internal static partial class NearbySmoke
         Check(approved.Contains("Location: " + root + "\r\n"), "Bookmark did not direct to the session");
         Console.WriteLine("PASS bookmark access requires explicit approval before redirect");
         var page = await Request(web, "GET", root, 200);
+        Check(page.Contains("A&amp;B &lt;phone&gt;") && !page.Contains("<phone>"), "Browser transfer name encoding");
         Check(page.Contains(files[0].Name) && !page.Contains(files[1].Name) && !page.Contains(folder.Path), "File scope leak");
         await Request(web, "GET", root, 403, guest: Other);
         await Request(web, "GET", root + "get/0", 403, guest: Other);

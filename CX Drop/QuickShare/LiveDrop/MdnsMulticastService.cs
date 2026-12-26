@@ -9,6 +9,7 @@ using Windows.Networking;
 using Windows.Networking.Connectivity;
 using Windows.Networking.Sockets;
 using Windows.Storage.Streams;
+using CX_Drop.Nearby;
 
 namespace CX_Drop.QuickShare
 {
@@ -34,12 +35,12 @@ namespace CX_Drop.QuickShare
 
         internal MdnsMulticastService(string serviceType) { _serviceType = serviceType; }
 
-        internal static IList<HostName> GetLanHosts()
+        internal static IList<HostName> GetLanHosts(bool allConnected = false)
         {
             var hosts = NetworkInformation.GetHostNames().Where(host => host.Type == HostNameType.Ipv4 &&
                 host.IPInformation != null && host.IPInformation.NetworkAdapter != null &&
                 !host.RawName.StartsWith("127.") && !host.RawName.StartsWith("169.254.")).ToList();
-            var primary = NetworkInformation.GetInternetConnectionProfile();
+            var primary = allConnected ? null : NetworkInformation.GetInternetConnectionProfile();
             if (primary != null && primary.NetworkAdapter != null && !primary.IsWwanConnectionProfile)
             {
                 var preferred = hosts.Where(host => host.IPInformation.NetworkAdapter.NetworkAdapterId == primary.NetworkAdapter.NetworkAdapterId).ToList();
@@ -64,13 +65,13 @@ namespace CX_Drop.QuickShare
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var socket = new DatagramSocket();
-                socket.MessageReceived += OnMessageReceived;
-                socket.Control.OutboundUnicastHopLimit = 255;
-#if WINDOWS_UWP
-                socket.Control.MulticastOnly = true;
-#endif
                 try
                 {
+                    socket.MessageReceived += OnMessageReceived;
+                    socket.Control.OutboundUnicastHopLimit = 255;
+#if WINDOWS_UWP
+                    socket.Control.MulticastOnly = true;
+#endif
                     await socket.BindServiceNameAsync("5353", host.IPInformation.NetworkAdapter);
                     cancellationToken.ThrowIfCancellationRequested();
                     socket.JoinMulticastGroup(_multicastAddress);
@@ -79,8 +80,8 @@ namespace CX_Drop.QuickShare
                 catch (Exception ex)
                 {
                     lastError = ex;
-                    socket.MessageReceived -= OnMessageReceived;
-                    socket.Dispose();
+                    TransferCleanup.Try(() => socket.MessageReceived -= OnMessageReceived);
+                    TransferCleanup.Try(socket.Dispose);
                 }
             }
             _started = _sockets.Count > 0;
@@ -174,8 +175,8 @@ namespace CX_Drop.QuickShare
         {
             foreach (var socket in _sockets.Keys)
             {
-                socket.MessageReceived -= OnMessageReceived;
-                socket.Dispose();
+                TransferCleanup.Try(() => socket.MessageReceived -= OnMessageReceived);
+                TransferCleanup.Try(socket.Dispose);
             }
             _sockets.Clear();
             lock (_cacheLock) { _announcements.Clear(); _lastQueryReply.Clear(); _caches.Clear(); }

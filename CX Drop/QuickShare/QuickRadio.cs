@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
+using CX_Drop.Nearby;
 
 namespace CX_Drop.QuickShare
 {
@@ -146,9 +147,9 @@ namespace CX_Drop.QuickShare
             void Changed(GattCharacteristic s, GattValueChangedEventArgs e) { try { channel?.Feed(e.CharacteristicValue.ToArray()); } catch { } }
             void Release()
             {
-                if (rx != null) rx.ValueChanged -= Changed;
-                svc?.Dispose();
-                ble?.Dispose();
+                if (rx != null) TransferCleanup.Try(() => rx.ValueChanged -= Changed);
+                if (svc != null) TransferCleanup.Try(svc.Dispose);
+                if (ble != null) TransferCleanup.Try(ble.Dispose);
             }
             try
             {
@@ -229,12 +230,14 @@ namespace CX_Drop.QuickShare
 
         private async void Written(GattLocalCharacteristic sender, GattWriteRequestedEventArgs args)
         {
-            var deferral = args.GetDeferral();
+            Windows.Foundation.Deferral deferral = null;
             WeaveChannel fresh = null;
             int mtu = 20;
             try
             {
-                await receiving.WaitAsync();
+                if (closed) return;
+                deferral = args.GetDeferral();
+                await receiving.WaitAsync(stop.Token);
                 try
                 {
                     var request = await args.GetRequestAsync();
@@ -261,7 +264,7 @@ namespace CX_Drop.QuickShare
                 finally { receiving.Release(); }
             }
             catch { if (fresh != null) Reset(fresh); return; }
-            finally { deferral.Complete(); }
+            finally { if (deferral != null) TransferCleanup.Try(deferral.Complete); }
             if (fresh == null) return;
             try
             {
@@ -298,14 +301,18 @@ namespace CX_Drop.QuickShare
         {
             if (closed) return;
             closed = true;
-            stop.Cancel();
+            TransferCleanup.Try(stop.Cancel);
             Pause();
-            if (scanner != null) { scanner.Received -= Advertisement; scanner.Stopped -= Stopped; }
-            if (publisher != null) publisher.StatusChanged -= PublisherStatus;
-            if (input != null) input.WriteRequested -= Written;
+            if (scanner != null)
+            {
+                TransferCleanup.Try(() => scanner.Received -= Advertisement);
+                TransferCleanup.Try(() => scanner.Stopped -= Stopped);
+            }
+            if (publisher != null) TransferCleanup.Try(() => publisher.StatusChanged -= PublisherStatus);
+            if (input != null) TransferCleanup.Try(() => input.WriteRequested -= Written);
             if (provider != null)
             {
-                provider.AdvertisementStatusChanged -= ServerStatus;
+                TransferCleanup.Try(() => provider.AdvertisementStatusChanged -= ServerStatus);
                 try { provider.StopAdvertising(); } catch { }
             }
             lock (sync) server?.Dispose();

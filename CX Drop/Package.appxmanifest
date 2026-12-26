@@ -1,6 +1,6 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap mp rescap">
-  <Identity Name="MasterTea.CXDrop" Publisher="CN=7C576B54-71D6-4A98-80B8-0A076ADB9F33" Version="1.6.0.0" />
+  <Identity Name="MasterTea.CXDrop" Publisher="CN=MasterTea" Version="1.7.0.0" />
   <mp:PhoneIdentity PhoneProductId="77ee6e78-bef0-415d-b56b-7b159667121e" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
   <Properties>
     <DisplayName>CX Drop</DisplayName>
@@ -23,12 +23,12 @@
       <!-- Share Target declaration: accept shared files (StorageItems). -->
       <Extensions>
         <uap:Extension Category="windows.protocol">
-          <uap:Protocol Name="cxdrop-web"/>
+          <uap:Protocol Name="cxdrop-web" />
         </uap:Extension>
         <uap:Extension Category="windows.shareTarget">
           <uap:ShareTarget>
             <uap:SupportedFileTypes>
-              <uap:SupportsAnyFileType/>
+              <uap:SupportsAnyFileType />
             </uap:SupportedFileTypes>
             <uap:DataFormat>StorageItems</uap:DataFormat>
           </uap:ShareTarget>
@@ -42,6 +42,7 @@
     <Capability Name="privateNetworkClientServer" />
     <uap:Capability Name="picturesLibrary" />
     <uap:Capability Name="documentsLibrary" />
+    <uap:Capability Name="userAccountInformation" />
     <rescap:Capability Name="confirmAppClose" />
     <DeviceCapability Name="proximity" />
     <DeviceCapability Name="bluetooth" />

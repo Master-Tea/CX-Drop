@@ -1,5 +1,6 @@
 // Adapted for CX Drop on 2026-12-19 from RetiredLake/LiveDrop (ce641ccca3060d188fcf342f5b3ee9b78ed82f21).
 // GPL-3.0. See QUICKSHARE.md for source, attribution and changes.
+// 2026-12-26: also resolve LAN AirDrop endpoints without Quick Share TXT data.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -23,6 +24,7 @@ namespace CX_Drop.QuickShare
     internal static class MdnsCodec
     {
         internal const string QuickShareService = "_FC9F5ED42C8A._tcp.local.";
+        internal const string AirDropService = "_airdrop._tcp.local.";
 
         internal static byte[] BuildQuery(string serviceType)
         {
@@ -163,8 +165,11 @@ namespace CX_Drop.QuickShare
                     record.Address = address;
                 else if (record != null) record.Address = null;
             }
-            return results.Values.Where(x => x.InstanceName.EndsWith("." + serviceType, StringComparison.OrdinalIgnoreCase) && x.Port > 0 && !string.IsNullOrWhiteSpace(x.Address) && x.EndpointInfo != null && x.EndpointInfo.Length >= 17 &&
-                (string.IsNullOrEmpty(x.HostName) || !x.HostName.StartsWith("livedrop-", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrWhiteSpace(x.DisplayName)) &&
+            // AirDrop has no Quick Share endpoint in TXT. Its display name is
+            // obtained separately over TLS, never from the DNS instance label.
+            return results.Values.Where(x => x.InstanceName.EndsWith("." + serviceType, StringComparison.OrdinalIgnoreCase) && x.Port > 0 && !string.IsNullOrWhiteSpace(x.Address) &&
+                (serviceType == AirDropService || (x.EndpointInfo != null && x.EndpointInfo.Length >= 17 &&
+                (string.IsNullOrEmpty(x.HostName) || !x.HostName.StartsWith("livedrop-", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrWhiteSpace(x.DisplayName)))) &&
                 x.EndpointSeenUtc > DateTime.UtcNow - TimeSpan.FromSeconds(10))
                 .GroupBy(x => x.Address, StringComparer.OrdinalIgnoreCase)
                 .Select(group => group.OrderByDescending(x => x.EndpointSeenUtc).First())

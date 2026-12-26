@@ -16,6 +16,10 @@
     <Reference Include="$(MSBuildProgramFiles32)\Windows Kits\10\UnionMetadata\10.0.19041.0\Windows.winmd" />
     <Compile Include="..\CX Drop\Nearby\NearbyProtocol.cs;..\CX Drop\Nearby\NearbyNetwork.cs;NearbySmoke.cs" />
     <Compile Include="..\CX Drop\Nearby\PendingFileQueue.cs" />
+    <Compile Include="..\CX Drop\Nearby\TransferCleanup.cs" />
+    <Compile Include="..\CX Drop\Helpers\TransferName.cs" />
+    <Compile Include="NearShareSmoke.cs" />
+    <Compile Include="AirDropSmoke.cs" />
     <Compile Include="..\CX Drop\Helpers\ShareFiles.cs;ShareTargetSmoke.cs" />
     <Compile Include="..\CX Drop\Nearby\DirectExchange.cs;..\CX Drop\Nearby\IncomingFile.cs;..\CX Drop\Nearby\DirectPeer.cs;..\CX Drop\Nearby\DirectLink.cs;DirectSmoke.cs" />
   </ItemGroup>
@@ -28,11 +32,13 @@
     <Compile Include="$(Peer)\Protocols\ProtocolUtilities.cs;$(Peer)\Protocols\ShareProtocol.cs;$(Peer)\Protocols\QuickShare\*.cs" Exclude="$(Peer)\Protocols\QuickShare\QuickShareAdapter.cs" />
   </ItemGroup>
   <Target Name="Test">
+    <Exec Condition="'$(NearShareRoot)' != ''" Command="dotnet build &quot;$(MSBuildThisFileDirectory)NearSharePeer\NearSharePeer.csproj&quot; -p:NearShareRoot=&quot;$(NearShareRoot)&quot; -p:NuGetAudit=false -v:q" />
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)PhoneXaml.ps1&quot;" />
     <Error Condition="Exists('$(Scratch)') Or '$(TEMP)' == ''" Text="Expected a new temporary test directory." />
     <MakeDir Directories="$(Scratch)" />
     <Copy SourceFiles="$(BouncyCastle)" DestinationFolder="$(Scratch)" />
     <Csc DefineConstants="$(TestDefines)" Sources="@(Compile)" References="@(Reference)" CodePage="65001" TargetType="Exe" OutputAssembly="$(Scratch)\NearbySmoke.exe" />
-    <Exec Command="&quot;$(Scratch)\NearbySmoke.exe&quot;" />
+    <Exec Command="&quot;$(Scratch)\NearbySmoke.exe&quot;" EnvironmentVariables="CX_NEARSHARE_ROOT=$(NearShareRoot);CX_AIRDROP_ROOT=$(AirDropRoot)" />
     <Delete Files="$(Scratch)\NearbySmoke.exe" />
     <RemoveDir Directories="$(Scratch)" />
   </Target>

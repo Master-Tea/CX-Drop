@@ -4,11 +4,11 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <UserControl.Resources>
         <DataTemplate x:Key="QuickFileRow">
-            <Grid Margin="0,6" Background="Transparent" RightTapped="File_RightTapped" Holding="File_Holding">
+            <Grid Margin="0,8" Background="Transparent" RightTapped="File_RightTapped" Holding="File_Holding">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="52"/><ColumnDefinition Width="*"/><ColumnDefinition Width="44"/></Grid.ColumnDefinitions>
                 <Image Width="40" Height="40" HorizontalAlignment="Left" Stretch="UniformToFill" Source="{Binding Icon}"/>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding DisplayFileName}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding DisplayFileName}" FontSize="15" TextTrimming="CharacterEllipsis"/>
                     <TextBlock Text="{Binding DisplayMeta}" Style="{StaticResource FileMeta}"/>
                 </StackPanel>
                 <Button Grid.Column="2" Width="44" Height="44" Background="Transparent" Padding="0" Click="FileMenu_Click" AutomationProperties.Name="文件操作">
@@ -24,7 +24,7 @@
             <Setter Property="TextWrapping" Value="Wrap"/>
             <Setter Property="Margin" Value="0,0,0,6"/>
         </Style>
-        <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+        <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource DropAccentButton}">
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
             <Setter Property="MinHeight" Value="46"/>
             <Setter Property="Margin" Value="0,24,0,0"/>
@@ -32,6 +32,23 @@
         <Style x:Key="Action" TargetType="Button">
             <Setter Property="MinHeight" Value="44"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        </Style>
+        <Style x:Key="HeaderButton" TargetType="Button">
+            <Setter Property="MinWidth" Value="44"/>
+            <Setter Property="MinHeight" Value="44"/>
+            <Setter Property="Padding" Value="8,4"/>
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="FontSize" Value="14"/>
+        </Style>
+        <Style x:Key="PlatformName" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Margin" Value="0,4,16,4"/>
+        </Style>
+        <Style x:Key="PlatformHint" TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Margin" Value="0,4,0,4"/>
         </Style>
         <Style x:Key="Hero" TargetType="FontIcon">
             <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
@@ -42,39 +59,22 @@
         </Style>
     </UserControl.Resources>
     <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
-        <VisualStateManager.VisualStateGroups>
-            <VisualStateGroup>
-                <VisualState x:Name="Compact">
-                    <VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="0"/></VisualState.StateTriggers>
-                </VisualState>
-                <VisualState x:Name="Wide">
-                    <VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="680"/></VisualState.StateTriggers>
-                    <VisualState.Setters>
-                        <Setter Target="Directions.Margin" Value="0,8,0,0"/>
-                    </VisualState.Setters>
-                </VisualState>
-            </VisualStateGroup>
-        </VisualStateManager.VisualStateGroups>
         <Grid x:Name="Surface" HorizontalAlignment="Stretch">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <Grid x:Name="ShareHeader" Style="{StaticResource ExplorerHeader}" Visibility="Collapsed">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <Button x:Name="MenuButton" Background="Transparent" Click="Menu_Click" Width="48" Height="48" Padding="0" AutomationProperties.Name="打开导航菜单">
                     <FontIcon x:Name="MenuGlyph" Glyph="&#xE700;" FontSize="20"/>
                 </Button>
-                <TextBlock x:Name="ModeTitle" Grid.Column="1" Text="Android 设备" Style="{StaticResource ExplorerTitle}"/>
-                <Button x:Name="SettingsButton" Visibility="Collapsed">
-                    <Button.Flyout>
-                        <MenuFlyout>
-                            <MenuFlyoutItem Text="Android 设备" Click="Device_Click"/>
-                            <MenuFlyoutItem x:Name="OtherDevices" Text="其他设备" Click="Device_Click"/>
-                        </MenuFlyout>
-                    </Button.Flyout>
-                </Button>
+                <TextBlock x:Name="ModeTitle" Grid.Column="1" Text="安卓/Windows/Mac" Style="{StaticResource ExplorerTitle}"/>
             </Grid>
             <ScrollViewer x:Name="Scroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
                 <StackPanel Margin="0,0,0,24">
-                    <TextBlock x:Name="StatusText" Margin="12,16,12,8" Visibility="Collapsed" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite"/>
+                    <Border x:Name="StatusPanel" Visibility="Collapsed" Margin="12,12,12,0" Padding="12,9"
+                            BorderThickness="3,0,0,0" BorderBrush="{ThemeResource SystemControlForegroundAccentBrush}"
+                            Background="{ThemeResource SystemControlBackgroundChromeMediumBrush}">
+                        <TextBlock x:Name="StatusText" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite"/>
+                    </Border>
                     <StackPanel x:Name="ReadyPanel">
                         <StackPanel x:Name="LastBatchPanel" Margin="12,16,12,24" Visibility="Collapsed">
                             <FontIcon Style="{StaticResource Hero}" Glyph="&#xE73E;"/>
@@ -94,23 +94,36 @@
                             <ComboBoxItem Content="浏览器直连"/>
                             <ComboBoxItem Content="局域网直连"/>
                         </ComboBox>
-                        <Pivot x:Name="Directions" SelectedIndex="0">
+                        <Pivot x:Name="Directions" SelectedIndex="0" Margin="0,12,0,0">
+                            <Pivot.RightHeader>
+                                <Button x:Name="NearShareSettingsButton" Visibility="Collapsed" Style="{StaticResource HeaderButton}"
+                                        Click="NearShareSettings_Click" Margin="0,0,12,0" AutomationProperties.Name="转到就近共享设置"
+                                        ToolTipService.ToolTip="转到就近共享设置">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <FontIcon Glyph="&#xE713;" FontSize="16" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="SettingsLabel" Grid.Column="1" Text="就近共享设置" Margin="8,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    </Grid>
+                                </Button>
+                            </Pivot.RightHeader>
                             <PivotItem Header="发送" Margin="12,0">
                                 <StackPanel x:Name="FilePanel">
                                     <FontIcon x:Name="SelectionGlyph" Style="{StaticResource Hero}" Glyph="&#xE8E5;"/>
-                                    <Grid Margin="0,0,0,6">
+                                    <Grid Margin="0,12,0,4">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                        <TextBlock x:Name="SendTitle" Style="{StaticResource Headline}" Margin="0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="SendTitle" Style="{StaticResource Headline}" FontWeight="SemiBold" Margin="0" VerticalAlignment="Center"/>
                                         <Button x:Name="FindButton" Grid.Column="1" Click="Find_Click" Visibility="Collapsed"
-                                                Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                                MinHeight="44" Margin="8,0,0,0" Padding="10,0" AutomationProperties.Name="查找设备">
-                                            <StackPanel Orientation="Horizontal">
+                                                Style="{StaticResource HeaderButton}" Margin="12,0,0,0" AutomationProperties.Name="查找设备"
+                                                Background="{ThemeResource SystemControlBackgroundAccentBrush}"
+                                                Foreground="{ThemeResource SystemControlForegroundChromeWhiteBrush}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                                 <FontIcon Glyph="&#xE721;" FontSize="16" VerticalAlignment="Center"/>
-                                                <TextBlock Text="查找设备" Margin="6,0,0,0" VerticalAlignment="Center"/>
-                                            </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="查找设备" Margin="8,0,0,0" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                            </Grid>
                                         </Button>
                                     </Grid>
-                                    <TextBlock x:Name="SelectionText" Style="{StaticResource Hint}" MaxLines="3" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock x:Name="SelectionText" Style="{StaticResource Hint}"/>
                                     <Button x:Name="PickButton" Content="选择文件" Click="Pick_Click" Style="{StaticResource Primary}"/>
                                 </StackPanel>
                             </PivotItem>
@@ -124,7 +137,6 @@
                             </PivotItem>
                         </Pivot>
                         <StackPanel Margin="12,0">
-                            <TextBlock x:Name="RouteHint" Style="{StaticResource Hint}" FontSize="13" Margin="0,16,0,4"/>
                             <StackPanel x:Name="QuickLive" Visibility="Collapsed">
                                 <ProgressBar x:Name="Searching" Margin="0,8,0,24" IsIndeterminate="False"/>
                                 <TextBlock x:Name="QuickHeading" Style="{StaticResource Headline}"/>
@@ -134,7 +146,7 @@
                                         <DataTemplate>
                                             <Grid Margin="0,10">
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="44"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                                <FontIcon HorizontalAlignment="Left" FontSize="26" Glyph="&#xE8EA;" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
+                                                <FontIcon HorizontalAlignment="Left" FontSize="26" Glyph="{Binding Glyph}" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
                                                 <StackPanel Grid.Column="1">
                                                     <TextBlock Text="{Binding Name}" FontSize="18" TextWrapping="Wrap"/>
                                                     <TextBlock Text="{Binding Route}" Style="{StaticResource Hint}" FontSize="13"/>
@@ -143,11 +155,31 @@
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
+                                <StackPanel x:Name="WindowsManual" Visibility="Collapsed" Margin="0,12,0,4">
+                                    <TextBlock Text="仅搜到蓝牙？用 Windows 电脑的 IPv4 地址连接" Style="{StaticResource Hint}"/>
+                                    <Grid Margin="0,6,0,0">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBox x:Name="WindowsAddress" PlaceholderText="例如 192.168.1.23" MaxLength="15" InputScope="Url" AutomationProperties.Name="Windows 电脑的 IPv4 地址"/>
+                                        <Button Grid.Column="1" Content="连接" Click="WindowsConnect_Click" Margin="8,0,0,0" MinHeight="44"/>
+                                    </Grid>
+                                </StackPanel>
                             </StackPanel>
-                            <StackPanel x:Name="PendingPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                            <StackPanel x:Name="PendingPanel" Visibility="Collapsed" Margin="0,4,0,0">
                                 <TextBlock x:Name="QueueSummary" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,4"/>
                                 <ListView x:Name="PendingList" MaxHeight="240" ItemContainerStyle="{StaticResource FileRows}" ItemTemplate="{StaticResource QuickFileRow}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="FileDetails_Click" ContainerContentChanging="FileRow_Loading" AutomationProperties.Name="待发送文件"/>
                             </StackPanel>
+                            <Grid x:Name="PlatformRoutes" Visibility="Collapsed" Margin="0,16,0,0" Padding="0,12,0,0"
+                                  BorderThickness="0,1,0,0" BorderBrush="{ThemeResource SystemControlBackgroundBaseLowBrush}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                <TextBlock Text="安卓" Style="{StaticResource PlatformName}"/>
+                                <TextBlock x:Name="AndroidRoute" Grid.Column="1" Style="{StaticResource PlatformHint}"/>
+                                <TextBlock Grid.Row="1" Text="Windows" Style="{StaticResource PlatformName}"/>
+                                <TextBlock x:Name="WindowsRoute" Grid.Row="1" Grid.Column="1" Style="{StaticResource PlatformHint}"/>
+                                <TextBlock Grid.Row="2" Text="Mac" Style="{StaticResource PlatformName}"/>
+                                <TextBlock x:Name="MacRoute" Grid.Row="2" Grid.Column="1" Style="{StaticResource PlatformHint}"/>
+                            </Grid>
+                            <TextBlock x:Name="RouteHint" Style="{StaticResource Hint}" FontSize="14" Margin="0,16,0,4"/>
                             <StackPanel x:Name="PeerPanel" Visibility="Collapsed">
                                 <ListView x:Name="DirectTargets" SelectionMode="None" IsItemClickEnabled="True" ItemClick="DirectTarget_Click" MaxHeight="250" AutomationProperties.Name="选择 CX Drop 设备"/>
                                 <Button x:Name="UseBrowser" Content="改用浏览器直连" Background="Transparent" Click="Browser_Click" MinHeight="44" Padding="0" Foreground="{ThemeResource SystemControlForegroundAccentBrush}"/>
@@ -204,7 +236,7 @@
             </ScrollViewer>
             <TextBlock x:Name="AndroidFootnote" Grid.Row="2" Margin="10,4,10,8" FontSize="12" TextAlignment="Center"
                        TextWrapping="Wrap" Foreground="{ThemeResource SystemControlForegroundBaseMediumBrush}"
-                       Text="此功能支持Android ™️ Quick Share和互传联盟"/>
+                       Text="Quick Share · 互传联盟 · 就近共享 · AirDrop（实验性）"/>
             <CommandBar Grid.Row="3" x:Name="SelectionActions" Visibility="Collapsed" Style="{StaticResource ExplorerCommands}">
                 <CommandBar.Content>
                     <Grid Height="48" VerticalAlignment="Top" Margin="12,0,0,0">
@@ -213,7 +245,9 @@
                 </CommandBar.Content>
                 <AppBarButton x:Name="AppendButton" Style="{StaticResource ExplorerCommand}" Icon="Add" Label="添加文件" Click="Append_Click"/>
                 <AppBarButton x:Name="ClearQueue" Style="{StaticResource ExplorerCommand}" Icon="Clear" Label="清空待发" Click="ClearQueue_Click"/>
-                <AppBarButton x:Name="ShareBtn" Style="{StaticResource ExplorerCommand}" Icon="Share" Label="系统共享" Click="Share_Click"/>
+                <AppBarButton x:Name="ShareBtn" Style="{StaticResource ExplorerCommand}" Label="系统共享" Click="Share_Click">
+                    <AppBarButton.Icon><FontIcon Glyph="&#xE72D;"/></AppBarButton.Icon>
+                </AppBarButton>
                 <AppBarButton x:Name="QuickStop" Style="{StaticResource ExplorerCommand}" Icon="Stop" Label="停止查找" Click="QuickStop_Click" Visibility="Collapsed"/>
                 <AppBarButton x:Name="StopPeer" Style="{StaticResource ExplorerCommand}" Icon="Stop" Label="停止等待" Click="StopPeer_Click" Visibility="Collapsed"/>
                 <AppBarButton x:Name="CancelButton" Style="{StaticResource ExplorerCommand}" Icon="Cancel" Label="取消传输" Click="Cancel_Click" Visibility="Collapsed"/>

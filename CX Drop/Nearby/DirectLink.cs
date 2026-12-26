@@ -44,7 +44,13 @@ namespace CX_Drop.Nearby
             _exchange = exchange;
         }
 
-        public void Advertise()
+        // A 247-byte ATT MTU leaves 244 bytes for the entire encrypted invitation.
+        // Use a 72-bit random passphrase in 12 printable characters for this route.
+        internal static string AllianceSsid() => "DIRECT-" + DirectExchange.RandomKey().Substring(0, 5);
+        internal static string AlliancePassword() => Windows.Security.Cryptography.CryptographicBuffer.EncodeToBase64String(
+            Windows.Security.Cryptography.CryptographicBuffer.GenerateRandom(9)).Replace('+', '-').Replace('/', '_');
+
+        public void Advertise(bool alliance = false)
         {
             _publisher = new WiFiDirectAdvertisementPublisher();
             _requests = new WiFiDirectConnectionListener();
@@ -53,8 +59,8 @@ namespace CX_Drop.Nearby
             var ad = _publisher.Advertisement;
             ad.IsAutonomousGroupOwnerEnabled = true;
             ad.LegacySettings.IsEnabled = true;
-            ad.LegacySettings.Ssid = "DIRECT-" + DirectExchange.RandomKey().Substring(0, 2) + "-CXDrop";
-            ad.LegacySettings.Passphrase = new PasswordCredential { Password = DirectExchange.RandomKey().Substring(0, 16) };
+            ad.LegacySettings.Ssid = alliance ? AllianceSsid() : "DIRECT-" + DirectExchange.RandomKey().Substring(0, 2) + "-CXDrop";
+            ad.LegacySettings.Passphrase = new PasswordCredential { Password = alliance ? AlliancePassword() : DirectExchange.RandomKey().Substring(0, 16) };
             _publisher.Start();
         }
 
@@ -104,9 +110,9 @@ namespace CX_Drop.Nearby
                     _connecting = accepted = true;
                     ConnectGuest(request);
                 });
-                if (!accepted) request.Dispose();
+                if (!accepted) TransferCleanup.Try(request.Dispose);
             }
-            catch { request?.Dispose(); NotifyFailure(); }
+            catch { TransferCleanup.Try(() => request?.Dispose()); NotifyFailure(); }
         }
 
         private async void ConnectGuest(WiFiDirectConnectionRequest request)
@@ -138,7 +144,7 @@ namespace CX_Drop.Nearby
             finally
             {
                 _connecting = false;
-                request.Dispose();
+                TransferCleanup.Try(() => request?.Dispose());
             }
         }
 
@@ -171,8 +177,10 @@ namespace CX_Drop.Nearby
 
         private void GuestStatus(WiFiDirectDevice sender, object args)
         {
-            if (!_closed && sender.ConnectionStatus == WiFiDirectConnectionStatus.Disconnected)
-                NotifyFailure("对方已断开。请重新创建直连。");
+            if (_closed) return;
+            try { if (sender.ConnectionStatus != WiFiDirectConnectionStatus.Disconnected) return; }
+            catch (Exception) { /* Disposed by the driver. */ }
+            NotifyFailure("对方已断开。请重新创建直连。");
         }
 
         private async void NotifyFailure(string message = "设备未能建立 Wi-Fi 直连，请重试或改用对方的个人热点。")
@@ -184,7 +192,8 @@ namespace CX_Drop.Nearby
 
         private async void Connected(StreamSocketListener sender, StreamSocketListenerConnectionReceivedEventArgs args)
         {
-            var socket = args.Socket;
+            var socket = TransferCleanup.AcceptedSocket(args);
+            if (socket == null) return;
             bool handedOff = false;
             try
             {
@@ -195,7 +204,7 @@ namespace CX_Drop.Nearby
                 var output = socket.OutputStream.AsStreamForWrite(128 * 1024);
                 DirectExchange.Request request;
                 using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token))
-                using (deadline.Token.Register(socket.Dispose))
+                using (deadline.Token.CloseOnCancel(socket))
                 {
                     deadline.CancelAfter(TimeSpan.FromSeconds(15));
                     request = await _exchange.ReadAsync(input, output, address, deadline.Token).ConfigureAwait(false);
@@ -209,26 +218,26 @@ namespace CX_Drop.Nearby
                 });
             }
             catch { /* Preconnect, browser cancellation and idle timeouts are normal. */ }
-            finally { if (!handedOff) socket.Dispose(); }
+            finally { if (!handedOff) TransferCleanup.Try(socket.Dispose); }
         }
 
         public void Dispose()
         {
             if (_closed) return;
             _closed = true;
-            _lifetime.Cancel();
+            TransferCleanup.Try(_lifetime.Cancel);
             _lifetime.Dispose();
-            _listener.ConnectionReceived -= Connected;
-            _listener.Dispose();
-            if (_requests != null) _requests.ConnectionRequested -= Requested;
+            TransferCleanup.Try(() => _listener.ConnectionReceived -= Connected);
+            TransferCleanup.Try(_listener.Dispose);
+            if (_requests != null) TransferCleanup.Try(() => _requests.ConnectionRequested -= Requested);
             if (_device != null)
             {
-                _device.ConnectionStatusChanged -= GuestStatus;
-                _device.Dispose();
+                TransferCleanup.Try(() => _device.ConnectionStatusChanged -= GuestStatus);
+                TransferCleanup.Try(_device.Dispose);
             }
             if (_publisher != null)
             {
-                _publisher.StatusChanged -= StatusChanged;
+                TransferCleanup.Try(() => _publisher.StatusChanged -= StatusChanged);
                 try { _publisher.Stop(); } catch { }
             }
         }

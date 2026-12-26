@@ -71,7 +71,7 @@ namespace CX_Drop.Models
         }
 
         internal Windows.Storage.StorageFile Source { get; set; }
-        internal bool PreviewStarted { get; set; }
+        internal System.Threading.CancellationTokenSource Preview { get; set; }
         internal void SetMetadata(long size, DateTimeOffset modified)
         {
             FileSize = size;

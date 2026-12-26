@@ -41,28 +41,40 @@ namespace CX_Drop.Helpers
                 case ".html": case ".htm": icon = "html"; break;
                 default: icon = "other"; break;
             }
-            return new BitmapImage(new Uri("ms-appx:///Assets/File%20icon/" + icon + ".png"));
+            return new BitmapImage { DecodePixelWidth = 96, UriSource = new Uri("ms-appx:///Assets/File%20icon/" + icon + ".png") };
         }
 
-        internal static async Task LoadAsync(FileItem item, CancellationToken token)
+        internal static void Recycle(FileItem item)
         {
-            if (item.PreviewStarted || token.IsCancellationRequested) return;
-            item.PreviewStarted = true;
+            var request = item.Preview;
+            item.Preview = null;
+            if (request != null) Nearby.TransferCleanup.Try(request.Cancel);
+            item.Icon = null;
+        }
+
+        internal static async Task LoadAsync(FileItem item, CancellationToken view)
+        {
+            if (item.Preview != null || item.Icon != null || view.IsCancellationRequested) return;
+            var request = item.Preview = CancellationTokenSource.CreateLinkedTokenSource(view);
+            var token = request.Token;
             try
             {
-                if (item.Icon == null) item.Icon = Icon(item.FileName);
                 await readers.WaitAsync(token);
                 try
                 {
+                    token.ThrowIfCancellationRequested();
+                    if (item.Icon == null) item.Icon = Icon(item.FileName);
                     var file = item.Source ?? await StorageFile.GetFileFromPathAsync(item.FilePath).AsTask(token);
                     if (item.Source != null)
                     {
                         var props = await file.GetBasicPropertiesAsync().AsTask(token);
+                        token.ThrowIfCancellationRequested();
                         item.SetMetadata((long)props.Size, props.DateModified);
                     }
                     using (var thumbnail = await file.GetThumbnailAsync(ThumbnailMode.SingleItem, 96, ThumbnailOptions.ResizeThumbnail).AsTask(token))
                     {
                         if (thumbnail == null || thumbnail.Type != ThumbnailType.Image) return;
+                        token.ThrowIfCancellationRequested();
                         var bmp = new BitmapImage { DecodePixelWidth = 96 };
                         await bmp.SetSourceAsync(thumbnail).AsTask(token);
                         if (!token.IsCancellationRequested) item.Icon = bmp;
@@ -70,8 +82,17 @@ namespace CX_Drop.Helpers
                 }
                 finally { readers.Release(); }
             }
-            catch (OperationCanceledException) { item.PreviewStarted = false; }
-            catch { if (item.FileSize < 0) item.MarkUnavailable(); }
+            catch (OperationCanceledException) { }
+            catch { if (!token.IsCancellationRequested && item.FileSize < 0) item.MarkUnavailable(); }
+            finally
+            {
+                if (item.Preview == request)
+                {
+                    item.Preview = null;
+                    if (token.IsCancellationRequested) item.Icon = null;
+                }
+                request.Dispose();
+            }
         }
     }
 }

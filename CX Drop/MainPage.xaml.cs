@@ -20,7 +20,6 @@ using System.IO;
 using Windows.Storage.Streams;
 using System.Collections.Generic;
 using Windows.ApplicationModel;
-using Windows.ApplicationModel.ExtendedExecution;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Reflection;
@@ -36,7 +35,6 @@ using Windows.Networking; // added to reference HostNameType
 using System.Text;
 using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Navigation;
-using Windows.UI.Core.Preview;
 
 namespace CX_Drop
 {
@@ -50,8 +48,11 @@ namespace CX_Drop
         private string _adapterType = "Auto";
 
         // monitoring fields
-        private StorageFolder _tempFolder;
         private StorageFileQueryResult _fileQuery;
+        private int _visit;
+        private Task _refresh;
+        private bool _refreshAgain;
+        private System.Threading.CancellationTokenSource _previews;
 
         // suppression flag to avoid re-entrant selection-change handling
         private bool _suppressSelectionChange = false;
@@ -74,59 +75,31 @@ namespace CX_Drop
         // debounce timer for tile updates
         private DispatcherTimer _tileDebounceTimer;
 
+        internal static bool SupportsDesktopClose
+        {
+            get
+            {
+#if ARM32
+                return false;
+#else
+                return Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Desktop" &&
+                    Windows.Foundation.Metadata.ApiInformation.IsTypePresent("Windows.UI.Core.Preview.SystemNavigationManagerPreview");
+#endif
+            }
+        }
+
         public MainPage()
         {
             this.InitializeComponent();
-            try
-            {
-                SystemNavigationManagerPreview.GetForCurrentView().CloseRequested += async (s, e) =>
-                {
-                    bool background = false;
-                    try { bool.TryParse(ApplicationData.Current.LocalSettings.Values["CloseToBackground"]?.ToString(), out background); } catch { }
-                    if (!background) return;
-                    e.Handled = true;
-                    var deferral = e.GetDeferral();
-                    try { await EnterBackgroundModeAsync(); }
-                    finally { deferral.Complete(); }
-                    // Minimize again after the close request has fully completed, otherwise the
-                    // framework may re-activate the window right after the deferral finishes.
-                    await Task.Delay(250);
-                    MinimizeAppWindow();
-                };
-                Window.Current.CoreWindow.VisibilityChanged += (s, a) =>
-                {
-                    if (a.Visible && _backgroundSession != null)
-                    {
-                        try { _backgroundSession.Dispose(); } catch { }
-                        _backgroundSession = null;
-                    }
-                };
-            }
-            catch { }
             // A single HTTP page owns the server, file watcher and scheduler.
             NavigationCacheMode = NavigationCacheMode.Required;
             FileListView.SelectionChanged += (s, e) => NearbyBtn.IsEnabled = FileListView.SelectedItems.Count > 0;
             FileListView.ItemsSource = _fileList;
             FileListView.SelectionMode = ListViewSelectionMode.Multiple;
             _fileList.CollectionChanged += FileList_CollectionChanged;
-            // ensure the SelectAll checkbox supports indeterminate state
-            try { SelectAllCheckbox.IsThreeState = true; } catch { }
-            LoadSettings();
-            // load any existing files from temp folder into the in-app list
-            _ = LoadTempFilesAsync();
-            // start monitoring temp folder for real-time changes
-            _ = StartMonitoringTempFolderAsync();
-
-            UpdateServerStatus();
-
-            // Refresh IPs when network changes (e.g., switching from wired to WiFi)
-            NetworkInformation.NetworkStatusChanged += NetworkStatusChanged;
-
-            // Push initial tile content so the primary tile shows dynamic content
-            ScheduleTileUpdate();
         }
 
-        private bool _visited, _httpVisible;
+        private bool _httpVisible;
         internal bool ServerRunning => _server?.IsRunning == true;
         internal bool ServerBusy => !StartStopBtn.IsEnabled;
 
@@ -134,18 +107,28 @@ namespace CX_Drop
         {
             base.OnNavigatedTo(e);
             _httpVisible = true;
-            if (!_visited) { _visited = true; await ApplyScheduleSettingsFromStorage(); return; }
+            int visit = ++_visit;
+            _previews = new System.Threading.CancellationTokenSource();
+            NetworkInformation.NetworkStatusChanged += NetworkStatusChanged;
             LoadSettings();
             UpdateServerStatus();
-            StopMonitoringTempFolder();
-            await RefreshFileListAsync();
-            await StartMonitoringTempFolderAsync();
+            var monitoring = StartMonitoringTempFolderAsync(visit);
+            var refresh = _refresh = RefreshQueueAsync(visit, visit == 1);
             await ApplyScheduleSettingsFromStorage();
+            await Task.WhenAll(monitoring, refresh);
         }
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
             _httpVisible = false;
+            ++_visit;
+            NetworkInformation.NetworkStatusChanged -= NetworkStatusChanged;
+            StopMonitoringTempFolder();
+            if (_previews != null) Nearby.TransferCleanup.Try(_previews.Cancel);
+            _previews?.Dispose();
+            _previews = null;
+            _refresh = null;
+            _refreshAgain = false;
             base.OnNavigatedFrom(e);
         }
 
@@ -269,6 +252,8 @@ namespace CX_Drop
         // Public helper to stop server programmatically
         public async Task StopServerAsync()
         {
+            if (ServerBusy || !ServerRunning) return;
+            StartStopBtn.IsEnabled = false;
             try
             {
                 if (_server != null && _server.IsRunning)
@@ -280,38 +265,33 @@ namespace CX_Drop
             finally
             {
                 _serverStartTime = null;
-                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, UpdateServerStatus);
+                StartStopBtn.IsEnabled = true;
+                UpdateServerStatus();
             }
         }
 
         // Modified StartServerAsync to record start time
         public async Task StartServerAsync()
         {
+            // The scheduler, protocol activation and the button can all request
+            // a start. Claim it on the view dispatcher before the first await.
+            if (!_httpVisible || ServerBusy || ServerRunning) return;
+            StartStopBtn.IsEnabled = false;
             try
             {
-                if (_server == null || !_server.IsRunning)
+                _server = new SimpleHttpServer(_port, _fileList, _password, _useIPv6);
+                if (await _server.StartAsync()) _serverStartTime = DateTimeOffset.Now;
+                else
                 {
-                    // ensure any UI state updates happen on UI thread
-                    await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => { StartStopBtn.IsEnabled = false; });
-                    if (!_httpVisible) { StartStopBtn.IsEnabled = true; return; }
-                    _server = new SimpleHttpServer(_port, _fileList, _password, _useIPv6);
-                    var ok = await _server.StartAsync();
-                    if (ok)
-                    {
-                        _serverStartTime = DateTimeOffset.Now;
-                    }
-                    if (!ok)
-                    {
-                        var dlg = new LegacyDialog { Title = "错误", Content = $"无法监听端口 {_port}，可能被占用，请尝试清除后台并重启应用程序后再试。", CloseButtonText = "确定" };
-                        await dlg.ShowAsync();
-                    }
-                    await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => StartStopBtn.IsEnabled = true);
-                    UpdateServerStatus();
+                    var dlg = new LegacyDialog { Title = "错误", Content = $"无法监听端口 {_port}，可能被占用，请尝试清除后台并重启应用程序后再试。", CloseButtonText = "确定" };
+                    await dlg.ShowAsync();
                 }
             }
-            catch
+            catch (Exception ex) { await ShowToastAsync($"无法启动服务器。（{ex.HResult:X8}）"); }
+            finally
             {
-                try { await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => StartStopBtn.IsEnabled = true); } catch { }
+                StartStopBtn.IsEnabled = true;
+                UpdateServerStatus();
             }
         }
 
@@ -322,51 +302,15 @@ namespace CX_Drop
                 _fileList.Add(item);
         }
 
-        // Load files that already exist in the app's temporary folder when the client starts.
-        private async Task LoadTempFilesAsync()
+        // Start monitoring the temp folder for changes and keep _fileList synchronized.
+        private async Task StartMonitoringTempFolderAsync(int visit)
         {
             try
             {
                 var folder = await FileHelper.GetTempFolderAsync();
-                var files = await folder.GetFilesAsync();
-                if (files == null || files.Count == 0) return;
-                foreach (var sf in files)
-                {
-                    try
-                    {
-                        var props = await sf.GetBasicPropertiesAsync();
-                        var item = new FileItem
-                        {
-                            FileName = sf.Name,
-                            FileSize = (long)props.Size,
-                            UploadTime = sf.DateCreated,
-                            FilePath = sf.Path,
-                            IsImage = IsImageFile(sf.Name),
-                            Sequence = ++_sequenceCounter
-                        };
-                        await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => AddIfMissing(item));
-                    }
-                    catch
-                    {
-                        // ignore individual file errors
-                    }
-                }
-            }
-            catch
-            {
-                // ignore errors when accessing the folder
-            }
-        }
-
-        // Start monitoring the temp folder for changes and keep _fileList synchronized.
-        private async Task StartMonitoringTempFolderAsync()
-        {
-            try
-            {
-                _tempFolder = await FileHelper.GetTempFolderAsync();
-                if (_tempFolder == null) return;
+                if (visit != _visit || folder == null) return;
                 // Use a file query result so we can subscribe to ContentsChanged
-                _fileQuery = _tempFolder.CreateFileQuery();
+                _fileQuery = folder.CreateFileQuery();
                 _fileQuery.ContentsChanged += FileQuery_ContentsChanged;
                 // WinRT only starts delivering ContentsChanged after the first query.
                 await _fileQuery.GetFilesAsync(0, 1);
@@ -379,19 +323,10 @@ namespace CX_Drop
 
         private void StopMonitoringTempFolder()
         {
-            try
-            {
-                if (_fileQuery != null)
-                {
-                    _fileQuery.ContentsChanged -= FileQuery_ContentsChanged;
-                    _fileQuery = null;
-                }
-                _tempFolder = null;
-            }
-            catch
-            {
-                // ignore
-            }
+            var query = _fileQuery;
+            _fileQuery = null;
+            try { if (query != null) query.ContentsChanged -= FileQuery_ContentsChanged; }
+            catch { /* The storage provider is gone. */ }
         }
 
         // Handler invoked when the contents of the temp folder change.
@@ -399,103 +334,12 @@ namespace CX_Drop
         {
             try
             {
-                if (sender == null) return;
-
-                // show sync animation
+                // ContentsChanged runs on a worker thread and can arrive once per
+                // file. Keep collection access and the refresh queue on this view.
                 await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
                 {
-                    try
-                    {
-                        var ring = this.FindName("SyncRing") as ProgressRing;
-                        if (ring != null) { ring.Visibility = Visibility.Visible; ring.IsActive = true; }
-                    }
-                    catch { }
+                    if (_httpVisible && sender == _fileQuery) _ = RefreshFileListAsync();
                 });
-
-                // get configured size limit (MB)
-                var local = ApplicationData.Current.LocalSettings;
-                long sizeLimitBytes = 100L * 1024 * 1024; // default 100 MB
-                try
-                {
-                    if (local.Values.ContainsKey("SizeLimitMB") && long.TryParse(local.Values["SizeLimitMB"]?.ToString(), out var mb))
-                    {
-                        sizeLimitBytes = Math.Max(0, mb) * 1024 * 1024;
-                    }
-                }
-                catch { }
-
-                // fetch current files via the query result (works for changes)
-                IReadOnlyList<StorageFile> files = null;
-                try
-                {
-                    files = await _fileQuery.GetFilesAsync();
-                }
-                catch
-                {
-                    // fallback to folder enumeration
-                    try { files = await _tempFolder.GetFilesAsync(); } catch { files = new List<StorageFile>(); }
-                }
-                if (files == null) files = new List<StorageFile>();
-
-                // prepare lookup
-                var currentPaths = new HashSet<string>(files.Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
-
-                // remove items that no longer exist
-                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
-                {
-                    var toRemove = _fileList.Where(fi => !currentPaths.Contains(fi.FilePath)).ToList();
-                    foreach (var r in toRemove) _fileList.Remove(r);
-                });
-
-                // add new files
-                foreach (var sf in files)
-                {
-                    var exists = _fileList.Any(fi => string.Equals(fi.FilePath, sf.Path, StringComparison.OrdinalIgnoreCase));
-                    if (exists) continue;
-                    try
-                    {
-                        var props = await sf.GetBasicPropertiesAsync();
-                        // skip oversized files
-                        if (props.Size > (ulong)sizeLimitBytes && sizeLimitBytes > 0)
-                        {
-                            // notify user about oversized file
-                            _ = ShowToastAsync($"临时文件夹内发现过大文件：{sf.Name}，已忽略。请删除或调整大小上限。");
-                            continue;
-                        }
-                        var item = new FileItem
-                        {
-                            FileName = sf.Name,
-                            FileSize = (long)props.Size,
-                            UploadTime = sf.DateCreated,
-                            FilePath = sf.Path,
-                            IsImage = IsImageFile(sf.Name),
-                            Sequence = ++_sequenceCounter
-                        };
-                        await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => AddIfMissing(item));
-                    }
-                    catch
-                    {
-                        // ignore file-specific errors
-                    }
-                }
-
-                // hide sync animation after small delay to allow UI to update
-                await Task.Delay(600);
-                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
-                {
-                    try
-                    {
-                        var ring = this.FindName("SyncRing") as ProgressRing;
-                        if (ring != null) { ring.IsActive = false; ring.Visibility = Visibility.Collapsed; }
-                    }
-                    catch { }
-                });
-
-                // update select-all checkbox state
-                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, UpdateSelectAllCheckboxState);
-
-                // update secondary tile to reflect any changes
-                ScheduleTileUpdate();
             }
             catch
             {
@@ -728,7 +572,7 @@ namespace CX_Drop
             }
         }
 
-        public void ClearTileContent()
+        internal static void ClearTileContent()
         {
             try
             {
@@ -760,18 +604,22 @@ namespace CX_Drop
 
         private async void FileRow_Loading(ListViewBase sender, ContainerContentChangingEventArgs e)
         {
-            if (e.InRecycleQueue || !(e.Item is FileItem item)) return;
+            if (!(e.Item is FileItem item)) return;
+            if (e.InRecycleQueue) { FilePreview.Recycle(item); return; }
+            if (_previews == null) return;
             SetPinnedStyle(e.ItemContainer, item);
-            await FilePreview.LoadAsync(item, System.Threading.CancellationToken.None);
+            await FilePreview.LoadAsync(item, _previews.Token);
         }
 
         private void LoadSettings()
         {
             var local = ApplicationData.Current.LocalSettings;
-            if (local.Values.ContainsKey("Port")) int.TryParse(local.Values["Port"].ToString(), out _port);
-            if (local.Values.ContainsKey("Password")) _password = local.Values["Password"].ToString();
-            _useIPv6 = (local.Values["IPMode"]?.ToString() ?? "IPv4") == "IPv6";
-            _adapterType = (local.Values["AdapterType"] ?? "Auto").ToString();
+            var values = local.Values;
+            string Read(string key) => values.TryGetValue(key, out var value) ? value?.ToString() : null;
+            _port = int.TryParse(Read("Port"), out var port) && port > 0 && port <= 65535 ? port : 8080;
+            _password = Read("Password") ?? "";
+            _useIPv6 = Read("IPMode") == "IPv6";
+            _adapterType = Read("AdapterType") ?? "Auto";
         }
 
         private async void UpdateServerStatus()
@@ -860,45 +708,8 @@ namespace CX_Drop
             return false;
         }
 
-        private ExtendedExecutionSession _backgroundSession;
-
-        private async Task EnterBackgroundModeAsync()
-        {
-            try
-            {
-                if (_backgroundSession == null)
-                {
-                    var session = new ExtendedExecutionSession
-                    {
-                        Reason = ExtendedExecutionReason.Unspecified,
-                        Description = "CX Drop 后台文件服务"
-                    };
-                    session.Revoked += (s, e) =>
-                    {
-                        try { _backgroundSession?.Dispose(); } catch { }
-                        _backgroundSession = null;
-                    };
-                    var result = await session.RequestExtensionAsync();
-                    if (result == ExtendedExecutionResult.Allowed)
-                    {
-                        _backgroundSession = session;
-                    }
-                    else
-                    {
-                        try { session.Dispose(); } catch { }
-                        var dlg = new LegacyDialog { Title = "提示", Content = "系统未允许后台运行，应用将退出。", CloseButtonText = "确定" };
-                        await dlg.ShowAsync();
-                        Application.Current.Exit();
-                        return;
-                    }
-                }
-                MinimizeAppWindow();
-                _ = ShowToastAsync("CX Drop 正在后台运行，可从任务栏恢复窗口。");
-            }
-            catch { }
-        }
-
-        private static void MinimizeAppWindow()
+#if !ARM32
+        internal static void MinimizeAppWindow()
         {
             try
             {
@@ -944,6 +755,7 @@ namespace CX_Drop
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+#endif
 
         private bool MatchesAdapterType(NetworkAdapter na)
         {
@@ -1084,42 +896,33 @@ namespace CX_Drop
             return _useIPv6 ? "::1" : "127.0.0.1";
         }
 
-        private void NetworkStatusChanged(object sender)
+        private async void NetworkStatusChanged(object sender)
         {
-            _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, UpdateServerStatus);
+            try
+            {
+                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+                {
+                    if (_httpVisible && ServerRunning) UpdateServerStatus();
+                });
+            }
+            catch (Exception) { /* The view may have closed during the network change. */ }
         }
 
         private async void StartStopBtn_Click(object sender, RoutedEventArgs e)
         {
-            StartStopBtn.IsEnabled = false;
-            try
-            {
-                if (_server == null || !_server.IsRunning)
-                {
-                    _server = new SimpleHttpServer(_port, _fileList, _password, _useIPv6);
-                    var ok = await _server.StartAsync();
-                    if (!ok)
-                    {
-                        var dlg = new LegacyDialog { Title = "错误", Content = $"无法监听端口 {_port}，可能被占用，请尝试清除后台并重启应用程序后再试。", CloseButtonText = "确定" };
-                        await dlg.ShowAsync();
-                    }
-                }
-                else
-                {
-                    await _server.StopAsync();
-                }
-                UpdateServerStatus();
-            }
-            finally
-            {
-                StartStopBtn.IsEnabled = true;
-            }
+            if (ServerRunning) await StopServerAsync();
+            else await StartServerAsync();
         }
 
         private async void OpenFolderBtn_Click(object sender, RoutedEventArgs e)
         {
-            var folder = await FileHelper.GetTempFolderAsync();
-            await Windows.System.Launcher.LaunchFolderAsync(folder);
+            try
+            {
+                var folder = await FileHelper.GetTempFolderAsync();
+                if (await Windows.System.Launcher.LaunchFolderAsync(folder)) return;
+            }
+            catch (Exception) { }
+            await ShowToastAsync("无法打开临时文件夹，请检查文件夹权限。");
         }
 
         private async void ClearTempBtn_Click(object sender, RoutedEventArgs e)
@@ -1134,12 +937,23 @@ namespace CX_Drop
             var result = await dialog.ShowAsync();
             if (result == LegacyDialogResult.Primary)
             {
-                await FileHelper.ClearTempFolderAsync();
-                _fileList.Clear();
+                try { await FileHelper.ClearTempFolderAsync(); _fileList.Clear(); }
+                catch (Exception)
+                {
+                    await ShowToastAsync("部分文件无法删除，请检查文件占用或文件夹权限。");
+                    await RefreshFileListAsync();
+                }
             }
         }
 
         private async void AddFileBtn_Click(object sender, RoutedEventArgs e)
+        {
+            try { await AddFilesAsync(); }
+            catch (OperationCanceledException) { }
+            catch (Exception) { await ShowToastAsync("无法选择文件或访问临时文件夹。"); }
+        }
+
+        private async Task AddFilesAsync()
         {
             var picker = new FileOpenPicker();
             picker.FileTypeFilter.Add("*");
@@ -1184,24 +998,28 @@ namespace CX_Drop
         private async void NearbyBtn_Click(object sender, RoutedEventArgs e)
         {
             var selected = FileListView.SelectedItems.Cast<FileItem>().ToList();
-            if (selected.Count != 0) await AppShell.Current.SendSelectionAsync(selected);
+            var shell = AppShell.Current;
+            if (selected.Count != 0 && shell != null) await shell.SendSelectionAsync(selected);
         }
 
         private async void SaveSelectedBtn_Click(object sender, RoutedEventArgs e)
         {
             var selected = FileListView.SelectedItems.Cast<FileItem>().ToList();
             if (!selected.Any()) return;
-            var picker = new FolderPicker();
-            picker.FileTypeFilter.Add("*");
-            var folder = await picker.PickSingleFolderAsync();
-            if (folder != null)
+            try
             {
+                var picker = new FolderPicker();
+                picker.FileTypeFilter.Add("*");
+                var folder = await picker.PickSingleFolderAsync();
+                if (folder == null) return;
                 foreach (var file in selected)
                 {
                     var src = await StorageFile.GetFileFromPathAsync(file.FilePath);
                     await src.CopyAsync(folder, file.FileName, NameCollisionOption.GenerateUniqueName);
                 }
             }
+            catch (OperationCanceledException) { }
+            catch (Exception) { await ShowToastAsync("未能保存全部文件，请检查文件是否存在、文件夹权限和剩余空间。"); }
         }
 
         private void DeleteSelectedBtn_Click(object sender, RoutedEventArgs e)
@@ -1220,66 +1038,77 @@ namespace CX_Drop
             await RefreshFileListAsync();
         }
 
-        internal async Task RefreshFileListAsync()
+        internal Task RefreshFileListAsync()
         {
+            if (!_httpVisible) return Task.CompletedTask;
+            if (_refresh == null || _refresh.IsCompleted) _refresh = RefreshQueueAsync(_visit);
+            else _refreshAgain = true;
+            return _refresh;
+        }
+
+        private async Task RefreshQueueAsync(int visit, bool initial = false)
+        {
+            SyncRing.Visibility = Visibility.Visible;
+            SyncRing.IsActive = true;
             try
             {
-                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+                do
                 {
-                    try { SyncRing.Visibility = Visibility.Visible; SyncRing.IsActive = true; } catch { }
-                });
-
-                var folder = await FileHelper.GetTempFolderAsync();
-                if (folder == null)
-                {
-                    await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => _fileList.Clear());
-                    return;
-                }
-
-                long sizeLimitBytes = FileHelper.GetSizeLimitBytes();
-
-                var files = await folder.GetFilesAsync();
-                var currentPaths = new HashSet<string>(files.Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
-
-                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
-                {
-                    var toRemove = _fileList.Where(fi => !currentPaths.Contains(fi.FilePath)).ToList();
-                    foreach (var r in toRemove) _fileList.Remove(r);
-                });
-
-                foreach (var sf in files)
-                {
-                    var exists = _fileList.Any(fi => string.Equals(fi.FilePath, sf.Path, StringComparison.OrdinalIgnoreCase));
-                    if (exists) continue;
-                    try
-                    {
-                        var props = await sf.GetBasicPropertiesAsync();
-                        if (props.Size > (ulong)sizeLimitBytes && sizeLimitBytes > 0)
-                        {
-                            _ = ShowToastAsync($"临时文件夹内发现过大文件：{sf.Name}，已忽略。请删除或调整大小上限。");
-                            continue;
-                        }
-                        var item = new FileItem
-                        {
-                            FileName = sf.Name,
-                            FileSize = (long)props.Size,
-                            UploadTime = sf.DateCreated,
-                            FilePath = sf.Path,
-                            IsImage = IsImageFile(sf.Name),
-                            Sequence = ++_sequenceCounter
-                        };
-                        await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => AddIfMissing(item));
-                    }
-                    catch { }
-                }
-
-                await Task.Delay(300);
+                    _refreshAgain = false;
+                    try { await ReadFolderAsync(visit, initial); }
+                    catch (Exception) { /* Keep the last list if the SD card is unavailable. */ }
+                    initial = false;
+                    if (visit != _visit) return;
+                    await Task.Delay(300);
+                } while (visit == _visit && _refreshAgain);
             }
-            catch { }
             finally
             {
-                await Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => { try { SyncRing.IsActive = false; SyncRing.Visibility = Visibility.Collapsed; } catch { } UpdateSelectAllCheckboxState(); });
-                ScheduleTileUpdate();
+                if (visit == _visit)
+                {
+                    SyncRing.IsActive = false;
+                    SyncRing.Visibility = Visibility.Collapsed;
+                    UpdateSelectAllCheckboxState();
+                    ScheduleTileUpdate();
+                }
+            }
+        }
+
+        private async Task ReadFolderAsync(int visit, bool initial)
+        {
+            var folder = await FileHelper.GetTempFolderAsync();
+            if (visit != _visit || folder == null) return;
+            // Preserve the initial listing of existing files, including large files.
+            long sizeLimitBytes = initial ? 0 : FileHelper.GetSizeLimitBytes();
+            var query = _fileQuery;
+            IReadOnlyList<StorageFile> files;
+            try { files = query == null ? await folder.GetFilesAsync() : await query.GetFilesAsync(); }
+            catch when (query != null && visit == _visit) { files = await folder.GetFilesAsync(); }
+            if (visit != _visit) return;
+            var currentPaths = new HashSet<string>(files.Select(f => f.Path), StringComparer.OrdinalIgnoreCase);
+            foreach (var item in _fileList.Where(fi => !currentPaths.Contains(fi.FilePath)).ToList()) _fileList.Remove(item);
+
+            var known = new HashSet<string>(_fileList.Select(f => f.FilePath), StringComparer.OrdinalIgnoreCase);
+            foreach (var sf in files)
+            {
+                if (visit != _visit) return;
+                if (known.Contains(sf.Path)) continue;
+                try
+                {
+                    var props = await sf.GetBasicPropertiesAsync();
+                    if (visit != _visit) return;
+                    if (props.Size > (ulong)sizeLimitBytes && sizeLimitBytes > 0)
+                    {
+                        _ = ShowToastAsync($"临时文件夹内发现过大文件：{sf.Name}，已忽略。请删除或调整大小上限。");
+                        continue;
+                    }
+                    AddIfMissing(new FileItem
+                    {
+                        FileName = sf.Name, FileSize = (long)props.Size, UploadTime = sf.DateCreated,
+                        FilePath = sf.Path, IsImage = IsImageFile(sf.Name), Sequence = ++_sequenceCounter
+                    });
+                }
+                catch { /* A file can disappear during enumeration. */ }
             }
         }
 
@@ -1370,7 +1199,7 @@ namespace CX_Drop
             catch { }
         }
 
-        private async Task ShowToastAsync(string message)
+        internal static async Task ShowToastAsync(string message)
         {
             try
             {
@@ -1395,9 +1224,13 @@ namespace CX_Drop
                 await d.ShowAsync();
                 return;
             }
-            var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
-            pkg.SetText(url);
-            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+            try
+            {
+                var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                pkg.SetText(url);
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+            }
+            catch (Exception) { await ShowToastAsync("无法访问剪贴板，请手动复制地址。"); }
         }
 
         private async void QrButton_Click(object sender, RoutedEventArgs e)

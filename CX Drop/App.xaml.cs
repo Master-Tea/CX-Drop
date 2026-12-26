@@ -1,5 +1,6 @@
 using System;
 using Windows.ApplicationModel.Activation;
+using Windows.Storage;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using CX_Drop.Pages;
@@ -10,12 +11,22 @@ namespace CX_Drop
     {
         public App() => InitializeComponent();
 
-        protected override void OnLaunched(LaunchActivatedEventArgs e)
+        internal static bool StartOnQuickShare
         {
-            if (!e.PrelaunchActivated) OpenShell();
+            get
+            {
+                try { return ApplicationData.Current.LocalSettings.Values.TryGetValue("StartupPage", out var page) && page as string == "QuickShare"; }
+                catch (Exception) { return false; }
+            }
+            set => ApplicationData.Current.LocalSettings.Values["StartupPage"] = value ? "QuickShare" : "Http";
         }
 
-        private static void OpenShell()
+        protected override void OnLaunched(LaunchActivatedEventArgs e)
+        {
+            if (!e.PrelaunchActivated) OpenShell(useStartupPage: true);
+        }
+
+        private static void OpenShell(bool useStartupPage = false)
         {
             var window = Window.Current;
             var root = window.Content as Frame;
@@ -24,7 +35,7 @@ namespace CX_Drop
                 root = new Frame();
                 window.Content = root;
             }
-            if (root.Content == null) root.Navigate(typeof(AppShell));
+            if (root.Content == null) root.Navigate(typeof(AppShell), useStartupPage && StartOnQuickShare);
             window.Activate();
         }
 
@@ -39,8 +50,9 @@ namespace CX_Drop
             }
             if (args is ProtocolActivatedEventArgs protocol)
             {
-                bool start = Helpers.ShareFiles.TakeServerRequest(protocol.Uri);
-                if (!start && protocol.Uri.OriginalString != "cxdrop-web:files") return;
+                var uri = protocol.Uri;
+                bool start = Helpers.ShareFiles.TakeServerRequest(uri);
+                if (!start && uri?.OriginalString != "cxdrop-web:files") return;
                 OpenShell();
                 var shell = AppShell.Current;
                 if (shell == null) return;
@@ -57,10 +69,8 @@ namespace CX_Drop
             // replace the frame, scheduler or selection in the normal app view.
             try
             {
-                var page = new ShareTargetPage(args.ShareOperation);
-                Window.Current.Content = page;
+                Window.Current.Content = new ShareTargetPage(args.ShareOperation);
                 Window.Current.Activate();
-                page.LoadFiles();
             }
             catch
             {

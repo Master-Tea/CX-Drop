@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 
 namespace CX_Drop.Helpers
@@ -12,11 +12,24 @@ namespace CX_Drop.Helpers
     // Device transfers read them in place. Only the HTTP choice publishes copies.
     internal static class ShareFiles
     {
+        internal static async Task<IReadOnlyList<StorageFile>> ReadAsync(DataPackageView data)
+        {
+            if (!data.Contains(StandardDataFormats.StorageItems))
+                throw new InvalidDataException("请选择文件或照片。暂不支持直接分享文字、链接或剪贴板图像。");
+            return FromStorageItems(await data.GetStorageItemsAsync());
+        }
+
         internal static IReadOnlyList<StorageFile> FromStorageItems(IReadOnlyList<IStorageItem> items)
         {
-            if (items == null || items.Count == 0) throw new InvalidDataException("没有收到文件，请在来源应用中重新选择。");
-            if (items.Any(i => !(i is StorageFile))) throw new InvalidDataException("不能直接分享文件夹。请打开文件夹，选择其中的文件。");
-            return items.Cast<StorageFile>().ToArray();
+            int count = items?.Count ?? 0;
+            if (count == 0) throw new InvalidDataException("没有收到文件，请在来源应用中重新选择。");
+            var files = new StorageFile[count];
+            for (int i = 0; i < count; i++)
+            {
+                if (!(items[i] is StorageFile file)) throw new InvalidDataException("不能直接分享文件夹。请打开文件夹，选择其中的文件。");
+                files[i] = file;
+            }
+            return files;
         }
 
         // Only a completed, explicit HTTP share can authorize starting the server.
@@ -32,10 +45,15 @@ namespace CX_Drop.Helpers
 
         internal static bool TakeServerRequest(Uri uri)
         {
-            var store = ApplicationData.Current.LocalSettings.Values;
-            if (!store.TryGetValue("HttpShareUri", out object value) || value as string != uri.OriginalString) return false;
-            store.Remove("HttpShareUri");
-            return store.TryGetValue("HttpShareExpiry", out object stamp) && stamp is long expiry && expiry >= DateTime.UtcNow.Ticks;
+            if (uri == null || !uri.IsAbsoluteUri) return false;
+            try
+            {
+                var store = ApplicationData.Current.LocalSettings.Values;
+                if (!store.TryGetValue("HttpShareUri", out object value) || value as string != uri.OriginalString) return false;
+                store.Remove("HttpShareUri");
+                return store.TryGetValue("HttpShareExpiry", out object stamp) && stamp is long expiry && expiry >= DateTime.UtcNow.Ticks;
+            }
+            catch (Exception) { return false; } // Never start if the request cannot be verified.
         }
 
         private static async Task CheckSize(StorageFile file, long limit)

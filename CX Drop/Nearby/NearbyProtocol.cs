@@ -13,18 +13,20 @@ using Windows.Storage;
 
 namespace CX_Drop.Nearby
 {
-    // The identifier lasts for one visit to the Nearby screen. Don't advertise a machine name.
+    // Match a peer by its temporary identifier, even when display names coincide.
     internal sealed class NearbyPeer
     {
         public string Id { get; private set; }
         public string Address { get; private set; }
         public bool Desktop { get; private set; }
         public bool CanRelay { get; private set; }
-        public string Name => (Desktop ? "电脑" : "手机") + " · " + Id.Substring(0, 4).ToUpperInvariant();
+        private readonly string displayName;
+        public string Name => (displayName.Length > 0 ? displayName : Desktop ? "电脑" : "手机") + " · " + Id.Substring(0, 4).ToUpperInvariant();
         public string Label => Name + "     " + Address;
 
-        public NearbyPeer(string address, bool desktop, bool canRelay, string id = null)
+        public NearbyPeer(string address, bool desktop, bool canRelay, string id = null, string name = null)
         {
+            displayName = Helpers.TransferName.Clean(name);
             Id = id ?? Guid.NewGuid().ToString("N");
             Address = address;
             Desktop = desktop;
@@ -37,6 +39,7 @@ namespace CX_Drop.Nearby
             {
                 ["cxDrop"] = JsonValue.CreateStringValue("nearby-1"),
                 ["id"] = JsonValue.CreateStringValue(Id),
+                ["name"] = JsonValue.CreateStringValue(displayName),
                 ["desktop"] = JsonValue.CreateBooleanValue(Desktop),
                 ["relay"] = JsonValue.CreateBooleanValue(CanRelay),
                 ["query"] = JsonValue.CreateBooleanValue(query)
@@ -50,7 +53,7 @@ namespace CX_Drop.Nearby
                 !Guid.TryParseExact(data.GetNamedString("id", ""), "N", out id))
                 throw new InvalidDataException("对方未开启 CX Drop 附近互传。");
             return new NearbyPeer(sourceAddress, data.GetNamedBoolean("desktop"),
-                data.GetNamedBoolean("relay"), id.ToString("N"));
+                data.GetNamedBoolean("relay"), id.ToString("N"), data.GetNamedString("name", ""));
         }
     }
 

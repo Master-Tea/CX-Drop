@@ -52,8 +52,10 @@ namespace CX_Drop.Nearby
         }
         internal static string RandomKey() => CryptographicBuffer.EncodeToHexString(CryptographicBuffer.GenerateRandom(12));
 
-        internal DirectExchange(IReadOnlyList<StorageFile> files, long limit, StorageFolder staging, StorageFolder destination)
+        private readonly string _displayName;
+        internal DirectExchange(IReadOnlyList<StorageFile> files, long limit, StorageFolder staging, StorageFolder destination, string displayName = null)
         {
+            _displayName = WebUtility.HtmlEncode(Helpers.TransferName.OrApp(displayName));
             if (files.Count > NearbyProtocol.MaxFiles) throw new InvalidDataException("一次最多分享 100 个文件。");
             _files = files.ToArray();
             _limit = limit;
@@ -216,7 +218,7 @@ namespace CX_Drop.Nearby
             return @"<!doctype html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>
 <title>CX Drop · 两机直连</title><style>[hidden]{display:none!important}
 body{font:16px/1.55 system-ui,sans-serif;background:#eff4fa;color:#142e48;margin:0}main{max-width:34rem;margin:auto;padding:32px 20px}section{background:white;border-radius:18px;padding:18px 20px;margin:14px 0}h1{font-size:28px;margin:0}h2{font-size:18px;margin:0 0 12px}p{color:#455973}a,button{display:block;text-align:left;padding:13px 12px;border-radius:10px;margin-top:6px;overflow-wrap:anywhere;font:inherit;color:#07589e;text-decoration:none;background:#edf6ff}button{width:100%;border:0;background:#075bae;color:white;text-align:center}button:disabled{opacity:.6}progress{width:100%}#status{overflow-wrap:anywhere}</style>
-<main><h1>CX Drop</h1><p>两机直连 · 请保持 Wi-Fi 连接</p><section><h2>接收文件</h2>" + list + @"</section>
+<main><h1 style='overflow-wrap:anywhere'>" + _displayName + @"</h1><p>两机直连 · 请保持 Wi-Fi 连接</p><section><h2>接收文件</h2>" + list + @"</section>
 <section><h2>发送给对方</h2><input type='file' multiple hidden id='input'><button id='pick'>选择文件并发送</button><p aria-live='polite' id='status'>对方确认后才开始传输。</p><progress id='bar' hidden max='100'></progress><button id='stop' hidden style='background:#435569'>取消发送</button></section></main>
 <script>
 const pick=document.querySelector('#pick'), input=document.querySelector('#input'), info=document.querySelector('#status'), bar=document.querySelector('#bar'), stopBtn=document.querySelector('#stop');

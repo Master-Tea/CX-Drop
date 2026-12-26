@@ -48,6 +48,11 @@ namespace CX_Drop.QuickShare
             chain = new Certificate(new[] { cert.CertificateStructure });
         }
 
+        // Also used for an ephemeral AirDrop client certificate if requested.
+        internal TlsSignerCredentials Signer(TlsContext context) =>
+            new DefaultTlsSignerCredentials(context, chain, keys.Private,
+                new SignatureAndHashAlgorithm(HashAlgorithm.sha256, SignatureAlgorithm.ecdsa));
+
         private sealed class Server : DefaultTlsServer
         {
             private readonly AllianceTls identity;
@@ -55,9 +60,7 @@ namespace CX_Drop.QuickShare
             protected override ProtocolVersion MinimumVersion => ProtocolVersion.TLSv12;
             protected override ProtocolVersion MaximumVersion => ProtocolVersion.TLSv12;
             protected override int[] GetCipherSuites() => new[] { CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 };
-            protected override TlsSignerCredentials GetECDsaSignerCredentials() =>
-                new DefaultTlsSignerCredentials(mContext, identity.chain, identity.keys.Private,
-                    new SignatureAndHashAlgorithm(HashAlgorithm.sha256, SignatureAlgorithm.ecdsa));
+            protected override TlsSignerCredentials GetECDsaSignerCredentials() => identity.Signer(mContext);
         }
 
         internal Stream Accept(StreamSocket socket)

@@ -11,6 +11,7 @@ using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
 using Windows.Foundation.Metadata;
+using CX_Drop.Nearby;
 using Org.BouncyCastle.Crypto.Agreement;
 using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Security;
@@ -89,7 +90,7 @@ namespace CX_Drop.QuickShare
             var bytes = new byte[27];
             bytes[8] = Convert.ToByte(identity.Id.Substring(0, 2), 16);
             bytes[9] = Convert.ToByte(identity.Id.Substring(2), 16);
-            Encoding.UTF8.GetBytes(identity.Name).CopyTo(bytes, 10);
+            Encoding.UTF8.GetBytes(Helpers.TransferName.Clean(identity.Name, 16)).CopyTo(bytes, 10);
             bytes[26] = 1;
             return bytes;
         }
@@ -114,7 +115,7 @@ namespace CX_Drop.QuickShare
                 if (!adapter.IsCentralRoleSupported) throw new IOException("此设备不支持低功耗蓝牙扫描。");
                 scanner = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
                 scanner.Received += Seen;
-                scanner.Stopped += (s, e) => { if (!closed && e.Error != BluetoothError.Success) Failed("蓝牙扫描已中断。"); };
+                scanner.Stopped += Stopped;
                 scanner.Start();
                 return;
             }
@@ -139,7 +140,7 @@ namespace CX_Drop.QuickShare
             server.StartAdvertising(new GattServiceProviderAdvertisingParameters { IsConnectable = true });
             // Windows owns the UUID and service-data AD types. Use GATT providers,
             // not a raw advertisement publisher (which rejects 0x07 and 0x16).
-            if (ApiInformation.IsApiContractPresent("Windows.Foundation.UniversalApiContract", 8))
+            if (SupportsServiceData)
             {
                 var marker = await Provider(Marker);
                 var name = await Provider(Uuid(0xffff));
@@ -157,6 +158,9 @@ namespace CX_Drop.QuickShare
             }
         }
 
+        internal static bool SupportsServiceData => ApiInformation.IsPropertyPresent(
+            "Windows.Devices.Bluetooth.GenericAttributeProfile.GattServiceProviderAdvertisingParameters", "ServiceData");
+
         private static GattServiceProviderAdvertisingParameters Visible() =>
             new GattServiceProviderAdvertisingParameters { IsConnectable = true, IsDiscoverable = true };
 
@@ -167,30 +171,51 @@ namespace CX_Drop.QuickShare
             if (result.Error != BluetoothError.Success) throw new IOException("无法启动互传蓝牙服务。");
             var provider = result.ServiceProvider;
             services.Add(provider);
-            provider.AdvertisementStatusChanged += (s, e) =>
-            {
-                if (!closed && (e.Status == GattServiceProviderAdvertisementStatus.Aborted ||
-                    e.Status == GattServiceProviderAdvertisementStatus.StartedWithoutAllAdvertisementData))
-                    Failed("蓝牙无法发布完整的互传广播，请关闭其他蓝牙广播后重试。");
-            };
+            provider.AdvertisementStatusChanged += AdvertisementChanged;
             return provider;
+        }
+
+        private void AdvertisementChanged(GattServiceProvider sender, GattServiceProviderAdvertisementStatusChangedEventArgs e)
+        {
+            if (!closed && (e.Status == GattServiceProviderAdvertisementStatus.Aborted ||
+                e.Status == GattServiceProviderAdvertisementStatus.StartedWithoutAllAdvertisementData))
+                Failed?.Invoke("蓝牙无法发布完整的互传广播，请关闭其他蓝牙广播后重试。");
+        }
+
+        private void Stopped(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementWatcherStoppedEventArgs e)
+        {
+            if (!closed && scanner == sender && e.Error != BluetoothError.Success) Failed?.Invoke("蓝牙扫描已中断。");
         }
 
         private void Seen(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementReceivedEventArgs args)
         {
-            if (closed) return;
-            foreach (var section in args.Advertisement.GetSectionsByType(0x16))
+            if (closed || scanner != sender) return;
+            try
             {
-                var peer = Parse(section.Data.ToArray(), args.BluetoothAddress, args.Advertisement.ServiceUuids.Contains(Marker));
-                if (peer != null) Found(peer);
+                var ad = args.Advertisement;
+                foreach (var section in ad.GetSectionsByType(0x16))
+                {
+                    var peer = Parse(section.Data.ToArray(), args.BluetoothAddress, ad.ServiceUuids.Contains(Marker));
+                    if (peer == null || closed) continue;
+                    if (ApiInformation.IsPropertyPresent("Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementReceivedEventArgs", "BluetoothAddressType"))
+                    {
+                        var type = args.BluetoothAddressType;
+                        if (type == BluetoothAddressType.Random || type == BluetoothAddressType.Public)
+                            peer.RandomAddress = type == BluetoothAddressType.Random;
+                    }
+                    Found?.Invoke(peer);
+                }
             }
+            catch (Exception) { /* A scan response may expire as the scanner stops. */ }
         }
 
         private async void Written(GattLocalCharacteristic sender, GattWriteRequestedEventArgs args)
         {
-            var deferral = args.GetDeferral();
+            Windows.Foundation.Deferral deferral = null;
             try
             {
+                if (closed) return;
+                deferral = args.GetDeferral();
                 var request = await args.GetRequestAsync();
                 if (request == null || closed) return;
                 WifiOffer network;
@@ -205,34 +230,64 @@ namespace CX_Drop.QuickShare
                     return;
                 }
                 if (request.Option == GattWriteOption.WriteWithResponse) request.Respond();
-                Incoming(network);
+                if (!closed) Incoming?.Invoke(network);
             }
-            catch { if (!closed) Failed("互传蓝牙连接中断。"); }
-            finally { deferral.Complete(); }
+            catch { if (!closed) Failed?.Invoke("互传蓝牙连接中断。"); }
+            finally { if (deferral != null) TransferCleanup.Try(deferral.Complete); }
+        }
+
+        private static async Task<BluetoothLEDevice> Open(QuickPeer peer, CancellationToken token)
+        {
+            if (peer.RandomAddress.HasValue)
+            {
+                var type = peer.RandomAddress.Value ? BluetoothAddressType.Random : BluetoothAddressType.Public;
+                var device = await BluetoothLEDevice.FromBluetoothAddressAsync(peer.BleAddress, type).AsTask(token);
+                if (device != null) return device;
+            }
+            return await BluetoothLEDevice.FromBluetoothAddressAsync(peer.BleAddress).AsTask(token);
+        }
+
+        private static async Task<string> ReadKey(GattCharacteristic status, CancellationToken token)
+        {
+            for (int i = 0; ; i++)
+            {
+                var read = await status.ReadValueAsync(BluetoothCacheMode.Uncached).AsTask(token);
+                if (read.Status != GattCommunicationStatus.Success) throw new IOException($"读取互传设备状态失败（{read.Status}）。");
+                var data = read.Value.ToArray();
+                if (!JsonObject.TryParse(Encoding.UTF8.GetString(data, 0, data.Length), out var info))
+                    throw new IOException("对方返回的互传设备状态不完整。请重新开启对方的互传功能。");
+                if (info.GetNamedNumber("state", 0) == 0)
+                    return info.TryGetValue("key", out var key) && key.ValueType == JsonValueType.String ? key.GetString() : null;
+                if (i >= 4) throw new IOException("对方正在传输，请稍后再试。");
+                await Task.Delay(500, token);
+            }
         }
 
         internal async Task Invite(QuickPeer peer, WifiOffer offer, string mac, CancellationToken token)
         {
-            using (var device = await BluetoothLEDevice.FromBluetoothAddressAsync(peer.BleAddress).AsTask(token))
+            using (var device = await Open(peer, token))
             {
                 if (device == null) throw new IOException("无法连接对方的蓝牙设备。");
                 var result = await device.GetGattServicesForUuidAsync(Service, BluetoothCacheMode.Uncached).AsTask(token);
                 try
                 {
+                    if (result.Status != GattCommunicationStatus.Success)
+                        throw new IOException($"无法连接互传蓝牙服务（{result.Status}），请让对方保持接收页面打开。");
                     foreach (var service in result.Services)
                     {
                         var all = await service.GetCharacteristicsAsync(BluetoothCacheMode.Uncached).AsTask(token);
+                        if (all.Status != GattCommunicationStatus.Success) continue;
                         var status = all.Characteristics.FirstOrDefault(c => c.Uuid == Status);
                         var invite = all.Characteristics.FirstOrDefault(c => c.Uuid == Setup);
                         if (status == null || invite == null) continue;
-                        var read = await status.ReadValueAsync(BluetoothCacheMode.Uncached).AsTask(token);
-                        if (read.Status != GattCommunicationStatus.Success) throw new IOException("读取互传设备状态失败。");
-                        var data = read.Value.ToArray();
-                        var info = JsonObject.Parse(Encoding.UTF8.GetString(data, 0, data.Length));
-                        if (info.GetNamedNumber("state", 0) != 0) throw new IOException("对方正在传输，请稍后再试。");
-                        var bytes = Encode(offer, mac, info.GetNamedString("key", ""));
-                        if (await invite.WriteValueAsync(bytes.AsBuffer(), GattWriteOption.WriteWithResponse).AsTask(token) != GattCommunicationStatus.Success)
-                            throw new IOException("对方未能接收 Wi-Fi 直连参数。");
+                        var bytes = Encode(offer, mac, await ReadKey(status, token));
+                        var properties = invite.CharacteristicProperties;
+                        var option = (properties & GattCharacteristicProperties.Write) != 0 ? GattWriteOption.WriteWithResponse : GattWriteOption.WriteWithoutResponse;
+                        if (option == GattWriteOption.WriteWithoutResponse && (properties & GattCharacteristicProperties.WriteWithoutResponse) == 0)
+                            throw new IOException("对方未开放互传蓝牙写入。");
+                        var written = await invite.WriteValueAsync(bytes.AsBuffer(), option).AsTask(token);
+                        if (written != GattCommunicationStatus.Success)
+                            throw new IOException($"对方未能接收 Wi-Fi 直连参数（{written}，{bytes.Length} 字节）。");
                         return;
                     }
                     throw new IOException("没有找到互传联盟蓝牙服务，请确认对方已开启互传。");
@@ -243,10 +298,11 @@ namespace CX_Drop.QuickShare
 
         internal void StopScan()
         {
-            if (scanner == null) return;
-            scanner.Received -= Seen;
-            try { scanner.Stop(); } catch { }
-            scanner = null;
+            var watcher = Interlocked.Exchange(ref scanner, null);
+            if (watcher == null) return;
+            TransferCleanup.Try(() => watcher.Received -= Seen);
+            TransferCleanup.Try(() => watcher.Stopped -= Stopped);
+            TransferCleanup.Try(watcher.Stop);
         }
 
         public void Dispose()
@@ -254,8 +310,13 @@ namespace CX_Drop.QuickShare
             if (closed) return;
             closed = true;
             StopScan();
-            if (setup != null) setup.WriteRequested -= Written;
-            foreach (var service in services) { try { service.StopAdvertising(); } catch { } }
+            if (setup != null) TransferCleanup.Try(() => setup.WriteRequested -= Written);
+            foreach (var service in services)
+            {
+                TransferCleanup.Try(() => service.AdvertisementStatusChanged -= AdvertisementChanged);
+                TransferCleanup.Try(service.StopAdvertising);
+            }
+            services.Clear();
         }
     }
 }

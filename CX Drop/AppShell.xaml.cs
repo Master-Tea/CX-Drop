@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+#if !ARM32
+using Windows.ApplicationModel.ExtendedExecution;
+using Windows.Storage;
+using Windows.UI.Core.Preview;
+#endif
 using Windows.UI.Core;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Automation;
@@ -14,7 +19,7 @@ namespace CX_Drop
 {
     public sealed partial class AppShell : Page
     {
-        internal static AppShell Current => (Window.Current.Content as Frame)?.Content as AppShell;
+        internal static AppShell Current => (Window.Current?.Content as Frame)?.Content as AppShell;
         internal Nearby.PendingFileQueue PendingFiles { get; } = new Nearby.PendingFileQueue();
         private MainPage http;
         private bool changing;
@@ -22,6 +27,9 @@ namespace CX_Drop
         public AppShell()
         {
             InitializeComponent();
+#if !ARM32
+            if (MainPage.SupportsDesktopClose) RegisterDesktopClose();
+#endif
             ContentFrame.Navigated += (s, e) =>
             {
                 if (e.Content is MainPage home) http = home;
@@ -42,8 +50,73 @@ namespace CX_Drop
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
-            if (ContentFrame.Content == null) ContentFrame.Navigate(typeof(MainPage));
+            if (ContentFrame.Content == null)
+                ContentFrame.Navigate(e.Parameter is bool quick && quick ? typeof(QuickPage) : typeof(MainPage));
         }
+
+#if !ARM32
+        private ExtendedExecutionSession _backgroundSession;
+
+        private void RegisterDesktopClose()
+        {
+            try
+            {
+                SystemNavigationManagerPreview.GetForCurrentView().CloseRequested += async (s, e) =>
+                {
+                    bool background = false;
+                    try { bool.TryParse(ApplicationData.Current.LocalSettings.Values["CloseToBackground"]?.ToString(), out background); } catch { }
+                    if (!background) return;
+                    e.Handled = true;
+                    var deferral = e.GetDeferral();
+                    try { await EnterBackgroundModeAsync(); }
+                    finally { deferral.Complete(); }
+                    // The framework may re-activate the window after the deferral finishes.
+                    await Task.Delay(250);
+                    MainPage.MinimizeAppWindow();
+                };
+                Window.Current.CoreWindow.VisibilityChanged += (s, a) =>
+                {
+                    if (a.Visible) EndBackgroundMode();
+                };
+            }
+            catch { }
+        }
+
+        private void EndBackgroundMode()
+        {
+            try { _backgroundSession?.Dispose(); } catch { }
+            _backgroundSession = null;
+        }
+
+        private async Task EnterBackgroundModeAsync()
+        {
+            try
+            {
+                if (_backgroundSession == null)
+                {
+                    var session = new ExtendedExecutionSession
+                    {
+                        Reason = ExtendedExecutionReason.Unspecified,
+                        Description = "CX Drop 后台文件服务"
+                    };
+                    session.Revoked += (s, e) => EndBackgroundMode();
+                    if (await session.RequestExtensionAsync() == ExtendedExecutionResult.Allowed)
+                        _backgroundSession = session;
+                    else
+                    {
+                        try { session.Dispose(); } catch { }
+                        var dlg = new LegacyDialog { Title = "提示", Content = "系统未允许后台运行，应用将退出。", CloseButtonText = "确定" };
+                        await dlg.ShowAsync();
+                        Application.Current.Exit();
+                        return;
+                    }
+                }
+                MainPage.MinimizeAppWindow();
+                _ = MainPage.ShowToastAsync("CX Drop 正在后台运行，可从任务栏恢复窗口。");
+            }
+            catch { }
+        }
+#endif
 
         internal void UpdateHeader()
         {
@@ -54,7 +127,7 @@ namespace CX_Drop
             ActionIcon.Glyph = settings ? "\uE72B" : quick == null ? "\uE72C" : "\uE70D";
             ActionIcon.Margin = new Thickness(quick == null ? 0 : 8, 0, 0, 0);
             HeaderAction.IsEnabled = quick == null || quick.CanConfigure;
-            var hint = settings ? "返回" : quick == null ? "刷新文件列表" : "选择 Android 设备或其他设备";
+            var hint = settings ? "返回" : quick == null ? "刷新文件列表" : "选择安卓/Windows PC/Mac 设备或其他设备";
             ToolTipService.SetToolTip(HeaderAction, hint);
             AutomationProperties.SetName(HeaderAction, hint);
         }
@@ -99,7 +172,7 @@ namespace CX_Drop
         internal void ApplyTile(bool enabled)
         {
             if (enabled) http?.ScheduleTileUpdate();
-            else http?.ClearTileContent();
+            else MainPage.ClearTileContent();
         }
         internal Task RefreshHttpAsync() => ContentFrame.Content is MainPage page ? page.RefreshFileListAsync() : Task.CompletedTask;
 
@@ -110,7 +183,7 @@ namespace CX_Drop
             changing = true;
             try
             {
-                if (ContentFrame.Content is MainPage && http.ServerBusy) return;
+                if (ContentFrame.Content is MainPage page && page.ServerBusy) return;
                 if (ServerRunning || (ContentFrame.Content as QuickPage)?.Transferring == true)
                 {
                     var prompt = new LegacyDialog

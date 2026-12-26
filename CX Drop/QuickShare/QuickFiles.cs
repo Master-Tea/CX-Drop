@@ -14,6 +14,18 @@ namespace CX_Drop.QuickShare
     {
         private readonly Dictionary<long, int> receivedChunks = new Dictionary<long, int>();
 
+        internal static async Task<NearbyOffer> DescribeFiles(IReadOnlyList<StorageFile> files, CancellationToken token)
+        {
+            var items = new List<QuickShareFileMetadata>();
+            foreach (var file in files)
+            {
+                token.ThrowIfCancellationRequested();
+                items.Add(new QuickShareFileMetadata { Name = file.Name, PayloadId = items.Count + 1,
+                    Size = checked((long)(await file.GetBasicPropertiesAsync().AsTask(token)).Size) });
+            }
+            return CheckList(items, 0);
+        }
+
         internal static NearbyOffer CheckList(IList<QuickShareFileMetadata> items, long limit)
         {
             if (items.Count < 1) throw new InvalidDataException("没有可接收的文件。请在 Android 的相册或文件管理器中选择文件。");

@@ -11,7 +11,19 @@ namespace CX_Drop.QuickShare
         [DllImport("iphlpapi.dll")]
         private static extern uint GetAdaptersAddresses(uint family, uint flags, IntPtr reserved, IntPtr buffer, ref uint size);
 
-        internal static string Mac(Guid group)
+        // CatShare v1 uses Android's redacted address when the group MAC is
+        // unavailable. The client joins by SSID and passphrase in either case.
+        internal static string GroupMac(Guid? group)
+        {
+            if (group.HasValue)
+            {
+                try { return Mac(group.Value); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine("Wi-Fi Direct adapter unavailable: " + ex.HResult); }
+            }
+            return "02:00:00:00:00:00";
+        }
+
+        private static string Mac(Guid group)
         {
             uint size = 0;
             if (GetAdaptersAddresses(2, 15, IntPtr.Zero, IntPtr.Zero, ref size) == 111)

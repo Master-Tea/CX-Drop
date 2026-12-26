@@ -33,11 +33,10 @@ namespace CX_Drop.QuickShare
         }
     }
 
-    // All discovery callbacks are marshalled to the view dispatcher. Both radios
-    // share an identity and one Wi-Fi permission request, but own their lifetimes.
+    // The unified picker shares one identity and lets only one route claim a transfer.
     internal sealed class AndroidDiscovery : IDisposable
     {
-        private QuickDiscovery quick, alliance;
+        private QuickDiscovery quick, alliance, windows, mac;
         private readonly AndroidOptions options;
         private bool claimed;
         internal readonly QuickIdentity Local;
@@ -45,15 +44,17 @@ namespace CX_Drop.QuickShare
         internal Action<QuickDiscovery, IFrameChannel, WifiOffer> Incoming;
         internal Action<string, string> Credentials;
         internal Action<string> Notice, Failed;
-        private string quickNote, allianceNote;
+        private string quickNote, allianceNote, windowsNote, macNote;
 
-        internal AndroidDiscovery(CoreDispatcher dispatcher, bool mobile, AndroidOptions options)
+        internal AndroidDiscovery(CoreDispatcher dispatcher, bool mobile, AndroidOptions options, string displayName = null)
         {
             this.options = options;
-            Local = new QuickIdentity(mobile);
+            Local = new QuickIdentity(mobile, displayName);
             var wifi = new Lazy<Task<WiFiAdapter>>(GetWifi);
             if (options.Quick) quick = new QuickDiscovery(dispatcher, Local, wifi);
             if (options.Alliance) alliance = new QuickDiscovery(dispatcher, Local, wifi);
+            windows = new QuickDiscovery(dispatcher, Local, wifi);
+            mac = new QuickDiscovery(dispatcher, Local, wifi);
         }
 
         private static async Task<WiFiAdapter> GetWifi()
@@ -62,42 +63,53 @@ namespace CX_Drop.QuickShare
             return (await WiFiAdapter.FindAllAdaptersAsync()).FirstOrDefault() ?? throw new IOException("没有找到 Wi-Fi 适配器。");
         }
 
-        internal Task Start(bool receiving) => Task.WhenAll(StartOne(quick, receiving, false), StartOne(alliance, receiving, true));
+        internal Task Start(bool receiving)
+        {
+            if (receiving) { windows.Dispose(); mac.Dispose(); windows = mac = null; }
+            return Task.WhenAll(StartOne(windows, receiving, false), StartOne(quick, receiving, false),
+                StartOne(alliance, receiving, true), StartOne(mac, receiving, false));
+        }
 
         private async Task StartOne(QuickDiscovery source, bool receiving, bool isAlliance)
         {
             if (source == null) return;
+            bool isWindows = source == windows;
+            bool isMac = source == mac;
             void Update(string message, bool failed)
             {
                 if (claimed || !Owns(source)) return;
                 if (failed)
                 {
-                    if (isAlliance) alliance = null; else quick = null;
+                    if (isMac) mac = null; else if (isWindows) windows = null; else if (isAlliance) alliance = null; else quick = null;
                     source.Dispose();
                 }
-                if (isAlliance) allianceNote = message; else quickNote = message;
-                string summary = options.Protocol != 0 ? message : string.Join("\n", new[] {
+                if (isMac) macNote = message; else if (isWindows) windowsNote = message; else if (isAlliance) allianceNote = message; else quickNote = message;
+                string summary = receiving && options.Protocol != 0 ? message : string.Join("\n", new[] {
+                    windowsNote == null ? null : "Windows：" + windowsNote,
+                    macNote == null ? null : "AirDrop：" + macNote,
                     quickNote == null ? null : "Quick Share：" + quickNote,
                     allianceNote == null ? null : "互传联盟：" + allianceNote }.Where(s => s != null));
-                if (quick == null && alliance == null) Failed(summary); else Notice(summary);
+                if (quick == null && alliance == null && windows == null && mac == null) Failed?.Invoke(summary); else Notice?.Invoke(summary);
             }
             source.Notice = text => Update(text, false);
             source.Failed = text => Update(text, true);
-            source.Credentials = (ssid, password) => { if (!claimed && Owns(source)) Credentials(ssid, password); };
+            source.Credentials = (ssid, password) => { if (!claimed && Owns(source)) Credentials?.Invoke(ssid, password); };
             source.Found = peer =>
             {
                 if (claimed || !Owns(source)) return;
                 peer.Alliance = isAlliance;
-                Found(peer);
+                Found?.Invoke(peer);
             };
             source.Incoming = channel =>
             {
-                if (Claim(source)) Incoming(source, channel, null);
-                else channel.Dispose();
+                if (Incoming != null && Claim(source)) Incoming(source, channel, null);
+                else Nearby.TransferCleanup.Try(channel.Dispose);
             };
             try
             {
-                if (isAlliance) await source.StartAlliance(receiving, wifi => { if (Claim(source)) Incoming(source, null, wifi); });
+                if (isMac) source.StartAirDrop();
+                else if (isWindows) source.StartWindows();
+                else if (isAlliance) await source.StartAlliance(receiving, wifi => { if (Incoming != null && Claim(source)) Incoming(source, null, wifi); });
                 else await source.Start(receiving, options.Network);
             }
             catch (Exception ex)
@@ -106,11 +118,13 @@ namespace CX_Drop.QuickShare
             }
         }
 
-        internal bool Owns(QuickDiscovery source) => source != null && (source == quick || source == alliance);
+        internal bool Owns(QuickDiscovery source) => source != null && (source == quick || source == alliance || source == windows || source == mac);
+        private QuickDiscovery Source(QuickPeer peer) => peer.AirDrop != null ? mac : peer.Windows ? windows : peer.Alliance ? alliance : quick;
+        internal bool Available(QuickPeer peer) => Source(peer) != null;
         internal bool Available(bool isAlliance) => (isAlliance ? alliance : quick) != null;
         internal QuickDiscovery Choose(QuickPeer peer)
         {
-            var source = peer.Alliance ? alliance : quick;
+            var source = Source(peer);
             return Claim(source) ? source : null;
         }
 
@@ -118,8 +132,11 @@ namespace CX_Drop.QuickShare
         {
             if (claimed || !Owns(source)) return false;
             claimed = true;
-            if (source == quick) { alliance?.Dispose(); alliance = null; }
-            else { quick?.Dispose(); quick = null; }
+            if (source != quick) { quick?.Dispose(); quick = null; }
+            if (source != alliance) { alliance?.Dispose(); alliance = null; }
+            if (source != windows) { windows?.Dispose(); windows = null; }
+            if (source != mac) { mac?.Dispose(); mac = null; }
+            if (source == mac || source == windows) source.StopSenderDiscovery();
             return true;
         }
 
@@ -127,7 +144,7 @@ namespace CX_Drop.QuickShare
         // and the short IDs advertised by different protocols are not unique.
         internal static void Observe(IList<QuickPeer> peers, QuickPeer peer)
         {
-            var old = peers.FirstOrDefault(p => p.Alliance == peer.Alliance && p.Id == peer.Id && p.Name == peer.Name &&
+            var old = peers.FirstOrDefault(p => (p.AirDrop != null) == (peer.AirDrop != null) && p.Windows == peer.Windows && p.Alliance == peer.Alliance && p.Id == peer.Id && p.Name == peer.Name &&
                 (!peer.Alliance || p.BleAddress == peer.BleAddress));
             if (old != null)
             {
@@ -138,7 +155,7 @@ namespace CX_Drop.QuickShare
                     if (peer.BleAddress == 0) peer.BleAddress = old.BleAddress;
                 }
                 if (old.Address == peer.Address && old.Port == peer.Port && old.BleAddress == peer.BleAddress && old.ClassicAddress == peer.ClassicAddress)
-                { old.Seen = DateTime.UtcNow; return; }
+                { old.Seen = DateTime.UtcNow; old.RandomAddress = peer.RandomAddress ?? old.RandomAddress; return; }
                 peers.Remove(old);
             }
             // An on-link endpoint needs no radio negotiation. Keep it ahead of
@@ -156,7 +173,9 @@ namespace CX_Drop.QuickShare
             claimed = true;
             quick?.Dispose();
             alliance?.Dispose();
-            quick = alliance = null;
+            windows?.Dispose();
+            mac?.Dispose();
+            quick = alliance = windows = mac = null;
         }
     }
 }

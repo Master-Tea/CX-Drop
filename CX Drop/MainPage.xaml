@@ -10,7 +10,7 @@
         <Grid Margin="12,8,8,0">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <Button x:Name="StartStopBtn" Click="StartStopBtn_Click" Style="{StaticResource AccentButtonStyle}" MinHeight="44" MinWidth="84" Padding="8,0" VerticalAlignment="Center">
+            <Button x:Name="StartStopBtn" Click="StartStopBtn_Click" Style="{StaticResource DropAccentButton}" MinHeight="44" MinWidth="84" Padding="8,0" VerticalAlignment="Center">
                 <StackPanel Orientation="Horizontal">
                     <SymbolIcon x:Name="StartStopBtnIcon" Symbol="Play"/>
                     <TextBlock x:Name="StartStopLabel" Text="启动" Margin="6,0,0,0" VerticalAlignment="Center"/>

@@ -13,17 +13,17 @@ using Windows.Storage;
 using Windows.Storage.Streams;
 using CX_Drop.Models;
 using Windows.UI.Core;
-using Windows.ApplicationModel.Core;
 using CX_Drop.Helpers;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.ApplicationModel;
-using System.Runtime.InteropServices; // 添加此 using 指令
 
 namespace CX_Drop.Http
 {
     public class SimpleHttpServer
     {
         private StreamSocketListener _listener;
+        private readonly CoreDispatcher _dispatcher;
+        private string _displayName;
         private bool _useIPv6;
         public int Port { get; private set; }
         public bool IsRunning { get; private set; }
@@ -35,6 +35,7 @@ namespace CX_Drop.Http
 
         public SimpleHttpServer(int port, ObservableCollection<FileItem> fileList, string password = null, bool useIPv6 = false)
         {
+            _dispatcher = Windows.UI.Xaml.Window.Current.Dispatcher;
             Port = port;
             FileList = fileList;
             Password = password;
@@ -44,6 +45,7 @@ namespace CX_Drop.Http
         public async Task<bool> StartAsync()
         {
             if (IsRunning) return true;
+            _displayName = System.Net.WebUtility.HtmlEncode(await TransferName.LoadAsync());
 
             // Dispose previous listener if any
             try
@@ -74,16 +76,6 @@ namespace CX_Drop.Http
                 }
                 IsRunning = true;
                 return true;
-            }
-            catch (COMException comEx)
-            {
-                // port in use or other socket error
-                try { _listener.ConnectionReceived -= Listener_ConnectionReceived; } catch { }
-                try { _listener.Dispose(); } catch { }
-                _listener = null;
-                IsRunning = false;
-                // optionally log or show UI message
-                return false;
             }
             catch
             {
@@ -205,7 +197,7 @@ namespace CX_Drop.Http
                     else if (method == "GET" && urlPath.StartsWith("/files/"))
                     {
                         var fileName = Uri.UnescapeDataString(urlPath.Substring(7));
-                        var file = FileList?.FirstOrDefault(f => f.FileName == fileName);
+                        var file = (await SnapshotAsync()).FirstOrDefault(f => f.FileName == fileName);
                         if (file != null)
                         {
                             try
@@ -262,11 +254,12 @@ namespace CX_Drop.Http
                         await EnsureIconFilesLoadedAsync();
                         var sbj = new StringBuilder();
                         sbj.Append("[");
-                        if (FileList != null)
+                        var files = await SnapshotAsync();
+                        if (files.Count > 0)
                         {
-                            for (int i = 0; i < FileList.Count; i++)
+                            for (int i = 0; i < files.Count; i++)
                             {
-                                var f = FileList[i];
+                                var f = files[i];
                                 var iconName = await DetermineIconNameForFileAsync(f);
                                 var iconPath = string.IsNullOrEmpty(iconName) ? string.Empty : "/icons/" + Uri.EscapeDataString(iconName.Replace('\\','/'));
                                 sbj.Append('{');
@@ -275,7 +268,7 @@ namespace CX_Drop.Http
                                 sbj.AppendFormat("\"UploadTime\":\"{0}\",", f.UploadTime.ToString("o"));
                                 sbj.AppendFormat("\"Icon\":\"{0}\"", JsonEscape(iconPath));
                                 sbj.Append('}');
-                                if (i < FileList.Count - 1) sbj.Append(',');
+                                if (i < files.Count - 1) sbj.Append(',');
                             }
                         }
                         sbj.Append("]");
@@ -650,12 +643,20 @@ namespace CX_Drop.Http
             return Tuple.Create<string, ulong>(null, 0);
         }
 
+        // A share activation can own the main view. Always use the dispatcher
+        // that owns the HTTP list and never enumerate it across an await.
+        private async Task<List<FileItem>> SnapshotAsync()
+        {
+            List<FileItem> files = null;
+            await _dispatcher.RunAsync(CoreDispatcherPriority.Normal, () => files = FileList?.ToList());
+            return files ?? new List<FileItem>();
+        }
+
         private async Task AddFileItemSafeAsync(FileItem fileItem)
         {
             try
             {
-                var dispatcher = CoreApplication.MainView.CoreWindow.Dispatcher;
-                await dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+                await _dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
                 {
                     if (FileList == null) return;
                     if (FileList.Any(x => string.Equals(x.FilePath, fileItem.FilePath, StringComparison.OrdinalIgnoreCase))) return;
@@ -671,19 +672,20 @@ namespace CX_Drop.Http
         {
             try
             {
+                var files = await SnapshotAsync();
                 List<FileItem> items;
                 if (qs.ContainsKey("name") && qs["name"].Count > 0)
                 {
                     items = new List<FileItem>();
                     foreach (var n in qs["name"])
                     {
-                        var match = FileList?.FirstOrDefault(f => string.Equals(f.FileName, n, StringComparison.OrdinalIgnoreCase));
+                        var match = files.FirstOrDefault(f => string.Equals(f.FileName, n, StringComparison.OrdinalIgnoreCase));
                         if (match != null) items.Add(match);
                     }
                 }
                 else
                 {
-                    items = FileList?.ToList() ?? new List<FileItem>();
+                    items = files;
                 }
 
                 if (items.Count == 0)
@@ -988,7 +990,7 @@ a.filename-link{color:var(--link);text-decoration:underline}
 </head>
 <body>
 <div class='container'>
-<h2>CX Drop - 简单文件接收</h2>
+<h2 style='overflow-wrap:anywhere'>__TRANSFER_NAME__ - 简单文件接收</h2>
 <form id='uploadForm' method='post' enctype='multipart/form-data' action='/upload' onsubmit='return false;'>
 <input type='file' id='fileInput' name='file' multiple style='width:100%;max-width:100%;'/>
 <div class='hint'>可一次选择多个文件，也可分多次添加后一起上传；电脑上还支持拖拽文件到此处。上传中断后可再次点击“上传”从断点继续。<span id='limitInfo'></span></div>
@@ -1325,7 +1327,7 @@ initUpload();
 </html>";
             html = html.Replace("__MAX_UPLOAD_BYTES__", sizeLimit.ToString());
             html = html.Replace("__MAX_UPLOAD_TEXT__", sizeLimitText);
-            return html;
+            return html.Replace("__TRANSFER_NAME__", _displayName);
         }
 
         // Size limit (in bytes) for incoming uploads; 0 means unlimited.

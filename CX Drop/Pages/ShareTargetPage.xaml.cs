@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Windows.ApplicationModel;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.ApplicationModel.DataTransfer.ShareTarget;
 using Windows.Storage;
 using Windows.System;
@@ -21,36 +21,62 @@ namespace CX_Drop.Pages
         private readonly ShareOperation operation;
         private IReadOnlyList<StorageFile> files;
         private CancellationTokenSource importing;
-        private bool finished, imported;
+        private SystemNavigationManager navigation;
+        private NearbyView quick;
+        private bool readingStarted, finished, imported;
 
         internal ShareTargetPage(ShareOperation operation)
         {
             InitializeComponent();
             this.operation = operation;
-            Quick.MenuRequested += ReturnToChoice;
-            Quick.SharedFilesSent += () => Finish(true);
-            Loaded += (s, e) => SystemNavigationManager.GetForCurrentView().BackRequested += BackRequested;
+            var window = Window.Current;
+            bool alreadyVisible = window.Visible;
+            window.Activated += ShareActivated;
+            Loaded += (s, e) =>
+            {
+                if (finished || navigation != null) return;
+                // An already visible share host may not raise another Activated event.
+                if (alreadyVisible) LoadFiles();
+                try
+                {
+                    navigation = SystemNavigationManager.GetForCurrentView();
+                    navigation.BackRequested += BackRequested;
+                }
+                catch (Exception) { navigation = null; /* Share hosts may only expose the in-page back button. */ }
+            };
             Unloaded += (s, e) =>
             {
-                SystemNavigationManager.GetForCurrentView().BackRequested -= BackRequested;
-                importing?.Cancel();
-                Quick.Close();
                 finished = true;
+                TransferCleanup.Try(() => window.Activated -= ShareActivated);
+                if (navigation != null) TransferCleanup.Try(() => navigation.BackRequested -= BackRequested);
+                navigation = null;
+                if (importing != null) TransferCleanup.Try(importing.Cancel);
+                CloseQuick();
                 files = null;
             };
         }
 
-        internal async void LoadFiles()
+        private void ShareActivated(object sender, WindowActivatedEventArgs e)
         {
+            if (e.WindowActivationState != CoreWindowActivationState.Deactivated) LoadFiles();
+        }
+
+        private async void LoadFiles()
+        {
+            if (readingStarted || finished) return;
+            readingStarted = true;
             try
             {
-                if (!operation.Data.Contains(StandardDataFormats.StorageItems))
-                    throw new InvalidDataException("请选择文件或照片。暂不支持直接分享文字、链接或剪贴板图像。");
-                var items = await operation.Data.GetStorageItemsAsync();
+                // Let activation return before contacting the source app. ShareOperation
+                // belongs to this window; only the agile DataPackageView goes to a worker.
+                await Task.Yield();
                 if (finished) return;
-                files = ShareFiles.FromStorageItems(items);
+                var data = operation.Data;
+                var selection = await Task.Run(() => ShareFiles.ReadAsync(data));
+                if (finished) return;
+                files = selection;
                 Summary.Text = $"来自其他应用的 {files.Count} 个文件";
-                FileNames.Text = string.Join("\n", files.Select(f => f.Name));
+                FileNames.Text = Describe(files);
                 ShowChoices();
             }
             catch (Exception ex)
@@ -63,6 +89,14 @@ namespace CX_Drop.Pages
             }
         }
 
+        private static string Describe(IReadOnlyList<StorageFile> items)
+        {
+            // A system share has no 100-file limit for HTTP. Bound the amount
+            // of text laid out by the phone's share window.
+            var names = string.Join("\n", items.Take(NearbyProtocol.MaxFiles).Select(f => f.Name));
+            return items.Count <= NearbyProtocol.MaxFiles ? names : names + $"\n另有 {items.Count - NearbyProtocol.MaxFiles} 个文件";
+        }
+
         private void SetBusy(bool value)
         {
             Busy.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
@@ -73,8 +107,10 @@ namespace CX_Drop.Pages
         {
             SetBusy(false);
             Chooser.Visibility = Choices.Visibility = Visibility.Visible;
-            Quick.Visibility = Visibility.Collapsed;
-            AndroidHint.Text = "查找附近开启 " + QuickShare.AndroidOptions.Load().Label + " 的设备。";
+            string android;
+            try { android = QuickShare.AndroidOptions.Load().Label; }
+            catch (Exception) { android = "Quick Share 或互传联盟"; }
+            AndroidHint.Text = "安卓：" + android + "。Windows：系统就近共享。Mac：局域网 AirDrop（实验性）。";
             OtherButton.IsEnabled = QuickButton.IsEnabled = files.Count <= NearbyProtocol.MaxFiles;
             ExitButton.IsEnabled = true;
             Feedback.Text = feedback + (QuickButton.IsEnabled ? "" : $" 快速分享一次最多发送 {NearbyProtocol.MaxFiles} 个文件。");
@@ -82,7 +118,8 @@ namespace CX_Drop.Pages
 
         private async void Http_Click(object sender, RoutedEventArgs args)
         {
-            if (finished || imported || importing != null || files == null) return;
+            if (finished || imported || importing != null || quick != null || files == null) return;
+            var selection = files;
             Choices.Visibility = Visibility.Collapsed;
             SetBusy(true);
             Feedback.Text = "正在准备 HTTP 文件列表…";
@@ -92,13 +129,14 @@ namespace CX_Drop.Pages
                 try
                 {
                     var folder = await FileHelper.GetTempFolderAsync();
-                    var saved = await ShareFiles.ImportHttpAsync(files, ApplicationData.Current.TemporaryFolder, folder,
-                        FileHelper.GetSizeLimitBytes(), n => Feedback.Text = $"正在添加文件 {n} / {files.Count}…", cancel.Token);
+                    cancel.Token.ThrowIfCancellationRequested();
+                    var saved = await ShareFiles.ImportHttpAsync(selection, ApplicationData.Current.TemporaryFolder, folder,
+                        FileHelper.GetSizeLimitBytes(), n => { if (!finished) Feedback.Text = $"正在添加文件 {n} / {selection.Count}…"; }, cancel.Token);
                     if (finished) return;
                     imported = true;
                     TitleText.Text = "已添加到 HTTP 网页传输";
                     Summary.Text = $"已保存 {saved.Count} 个文件";
-                    FileNames.Text = string.Join("\n", saved.Select(f => f.Name));
+                    FileNames.Text = Describe(saved);
                     ExitButton.Content = "完成";
                     importing = null;
                     await OpenServerAsync();
@@ -115,21 +153,41 @@ namespace CX_Drop.Pages
 
         private async void Quick_Click(object sender, RoutedEventArgs e)
         {
-            if (finished || importing != null || files == null || files.Count > NearbyProtocol.MaxFiles) return;
-            Chooser.Visibility = Visibility.Collapsed;
-            Quick.Visibility = Visibility.Visible;
-            try { await Quick.OpenAsync(new Models.FileItem[0], files, otherDevices: sender == OtherButton); }
+            if (finished || imported || quick != null || importing != null || files == null || files.Count > NearbyProtocol.MaxFiles) return;
+            NearbyView view = null;
+            try
+            {
+                view = quick = new NearbyView();
+                view.MenuRequested += ReturnToChoice;
+                view.SharedFilesSent += SharedFilesSent;
+                QuickHost.Child = view;
+                Chooser.Visibility = Visibility.Collapsed;
+                await view.OpenAsync(new Models.FileItem[0], files, otherDevices: sender == OtherButton);
+            }
             catch (Exception ex)
             {
-                if (finished) return;
-                Quick.Close();
-                ShowChoices($"无法打开快速分享，请检查 Wi-Fi 和蓝牙。（{ex.HResult:X8}）");
+                if (finished || view != quick) return;
+                CloseQuick();
+                ShowChoices($"无法打开快速分享，可重试或选择 HTTP 网页传输。（{ex.HResult:X8}）");
             }
+        }
+
+        private void SharedFilesSent() => Finish(true);
+
+        private void CloseQuick()
+        {
+            var view = quick;
+            if (view == null) return;
+            quick = null;
+            view.MenuRequested -= ReturnToChoice;
+            view.SharedFilesSent -= SharedFilesSent;
+            TransferCleanup.Try(view.Close);
+            QuickHost.Child = null;
         }
 
         private async void OpenHttp_Click(object sender, RoutedEventArgs e) => await OpenServerAsync();
 
-        private async System.Threading.Tasks.Task OpenServerAsync()
+        private async Task OpenServerAsync()
         {
             if (!imported || finished) return;
             OpenHttp.IsEnabled = false;
@@ -154,15 +212,14 @@ namespace CX_Drop.Pages
         {
             if (e.Handled || finished) return;
             e.Handled = true;
-            if (Quick.Visibility == Visibility.Visible) ReturnToChoice();
+            if (quick != null) ReturnToChoice();
             else Exit_Click(null, null);
         }
 
         private void ReturnToChoice()
         {
-            if (finished) return;
-            if (Quick.Transferring) return;
-            Quick.Close();
+            if (finished || quick == null || quick.Transferring) return;
+            CloseQuick();
             ShowChoices();
         }
 
@@ -172,7 +229,7 @@ namespace CX_Drop.Pages
             {
                 ExitButton.IsEnabled = false;
                 Feedback.Text = "正在取消…";
-                importing.Cancel();
+                TransferCleanup.Try(importing.Cancel);
                 return;
             }
             Finish(imported);
@@ -182,7 +239,7 @@ namespace CX_Drop.Pages
         {
             if (finished) return;
             finished = true;
-            Quick.Close();
+            CloseQuick();
             files = null;
             try
             {

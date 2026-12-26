@@ -9,18 +9,22 @@ namespace CX_Drop.Helpers
     {
         private const string TempFolderTokenKey = "TempFolderToken";
 
+        private static string FolderToken(ApplicationDataContainer settings) =>
+            settings.Values.TryGetValue(TempFolderTokenKey, out var token) ? token as string : null;
+
         public static long GetSizeLimitBytes()
         {
             const long bytesPerMb = 1024L * 1024;
             long mb;
-            if (!long.TryParse(ApplicationData.Current.LocalSettings.Values["SizeLimitMB"]?.ToString(), out mb)) mb = 100;
+            if (!ApplicationData.Current.LocalSettings.Values.TryGetValue("SizeLimitMB", out var value) ||
+                !long.TryParse(value?.ToString(), out mb)) mb = 100;
             return Math.Max(0, Math.Min(mb, long.MaxValue / bytesPerMb)) * bytesPerMb;
         }
 
         public static async Task<StorageFolder> GetTempFolderAsync()
         {
             var settings = ApplicationData.Current.LocalSettings;
-            var token = settings.Values[TempFolderTokenKey] as string;
+            var token = FolderToken(settings);
             if (!string.IsNullOrEmpty(token))
             {
                 try
@@ -29,9 +33,15 @@ namespace CX_Drop.Helpers
                 }
                 catch
                 {
-                    settings.Values.Remove(TempFolderTokenKey);
-                    if (StorageApplicationPermissions.FutureAccessList.ContainsItem(token))
-                        StorageApplicationPermissions.FutureAccessList.Remove(token);
+                    // A second view can have selected a different folder while
+                    // this access request was pending.
+                    if (FolderToken(settings) == token) settings.Values.Remove(TempFolderTokenKey);
+                    try
+                    {
+                        if (StorageApplicationPermissions.FutureAccessList.ContainsItem(token))
+                            StorageApplicationPermissions.FutureAccessList.Remove(token);
+                    }
+                    catch (Exception) { /* The entry is already inaccessible. */ }
                 }
             }
 
@@ -44,7 +54,7 @@ namespace CX_Drop.Helpers
                 throw new ArgumentNullException(nameof(newFolder));
 
             var settings = ApplicationData.Current.LocalSettings;
-            var previousToken = settings.Values[TempFolderTokenKey] as string;
+            var previousToken = FolderToken(settings);
             var previousFolder = await GetTempFolderAsync();
             if (string.Equals(previousFolder.Path, newFolder.Path, StringComparison.OrdinalIgnoreCase))
                 return;
@@ -69,7 +79,7 @@ namespace CX_Drop.Helpers
         public static async Task RestoreDefaultTempFolderAsync()
         {
             var settings = ApplicationData.Current.LocalSettings;
-            var previousToken = settings.Values[TempFolderTokenKey] as string;
+            var previousToken = FolderToken(settings);
             if (string.IsNullOrEmpty(previousToken))
                 return;
 

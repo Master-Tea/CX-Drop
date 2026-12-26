@@ -76,20 +76,29 @@ namespace CX_Drop.QuickShare
         internal async Task<bool> Serve(StreamSocketListener listener, StreamSocket socket)
         {
             Stage = "互传握手";
+            deadline.CancelAfter(25000);
+            string localAddress = socket.Information.LocalAddress.CanonicalName;
             string remote = socket.Information.RemoteAddress.CanonicalName;
             var download = new TaskCompletionSource<StreamSocket>(TaskCreationOptions.RunContinuationsAsynchronously);
             void Incoming(StreamSocketListener sender, StreamSocketListenerConnectionReceivedEventArgs args)
             {
-                if (args.Socket.Information.RemoteAddress.CanonicalName != remote || !download.TrySetResult(args.Socket)) args.Socket.Dispose();
+                var candidate = TransferCleanup.AcceptedSocket(args);
+                if (candidate == null) return;
+                try
+                {
+                    if (candidate.Information.LocalAddress?.CanonicalName == localAddress &&
+                        candidate.Information.RemoteAddress?.CanonicalName == remote && download.TrySetResult(candidate)) return;
+                }
+                catch (Exception) { /* The peer disconnected before the download began. */ }
+                TransferCleanup.Try(candidate.Dispose);
             }
-            using (socket)
-            using (Token.Register(socket.Dispose))
+            using (Token.CloseOnCancel(socket))
             using (Token.Register(() => download.TrySetCanceled()))
             {
                 Task<JsonObject> status = null;
-                listener.ConnectionReceived += Incoming;
                 try
                 {
+                    listener.ConnectionReceived += Incoming;
                     var stream = tls.Accept(socket);
                     var wire = new AllianceWire(stream, stream, false);
                     wire.Upgrade(null);
@@ -107,7 +116,7 @@ namespace CX_Drop.QuickShare
                     }
                     Stage = "发送文件";
                     var data = await download.Task;
-                    using (Token.Register(data.Dispose))
+                    using (Token.CloseOnCancel(data))
                     using (var output = tls.Accept(data))
                     {
                         new AllianceWire(output, output, false).BeginZip(task);
@@ -125,10 +134,10 @@ namespace CX_Drop.QuickShare
                 }
                 finally
                 {
-                    listener.ConnectionReceived -= Incoming;
+                    TransferCleanup.Try(() => listener.ConnectionReceived -= Incoming);
                     download.TrySetCanceled();
-                    if (download.Task.Status == TaskStatus.RanToCompletion) download.Task.Result.Dispose();
-                    socket.Dispose();
+                    if (download.Task.Status == TaskStatus.RanToCompletion) TransferCleanup.Try(download.Task.Result.Dispose);
+                    TransferCleanup.Try(socket.Dispose);
                     if (status != null) { try { await status; } catch { } }
                 }
             }
@@ -221,7 +230,7 @@ namespace CX_Drop.QuickShare
             Stage = "接收互传请求";
             string endpoint = network.Gateway + ":" + network.Port;
             using (var socket = new StreamSocket())
-            using (Token.Register(socket.Dispose))
+            using (Token.CloseOnCancel(socket))
             {
                 var pin = await AllianceTls.Connect(socket, host, network, null, Token);
                 var wire = Client(socket);
@@ -232,7 +241,7 @@ namespace CX_Drop.QuickShare
                 {
                     // Give the peer time to acknowledge the last frame before closing.
                     using (var wait = new CancellationTokenSource(2500))
-                    using (wait.Token.Register(socket.Dispose))
+                    using (wait.Token.CloseOnCancel(socket))
                     {
                         try { await Task.Run(() => wire.Status(task, accepted)); } catch { }
                     }
@@ -259,7 +268,7 @@ namespace CX_Drop.QuickShare
                     var archive = await temp.CreateFileAsync("transfer.zip");
                     long total = (long)size;
                     using (var data = new StreamSocket())
-                    using (Token.Register(data.Dispose))
+                    using (Token.CloseOnCancel(data))
                     {
                         await AllianceTls.Connect(data, host, network, pin, Token);
                         using (var output = await archive.OpenStreamForWriteAsync())

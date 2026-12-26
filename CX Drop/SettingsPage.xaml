@@ -41,7 +41,12 @@
             <Grid Margin="12,0,12,24">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="540"/></Grid.ColumnDefinitions>
                 <StackPanel>
-                    <TextBlock Text="网页传输" Style="{StaticResource Section}" Margin="0,12,0,10"/>
+                    <ComboBox x:Name="StartupPageCombo" Header="默认启动页面" Style="{StaticResource Choice}" Margin="0,12,0,0">
+                        <ComboBoxItem Content="HTTP 网页传输（默认）"/>
+                        <ComboBoxItem Content="快速分享"/>
+                    </ComboBox>
+                    <TextBlock Text="保存设置后，下次启动应用时生效。" Style="{StaticResource Hint}"/>
+                    <TextBlock Text="网页传输" Style="{StaticResource Section}"/>
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                         <TextBox x:Name="PortBox" Header="端口" MaxLength="5" Margin="0,0,6,0" Style="{StaticResource Number}"/>
@@ -57,7 +62,17 @@
                     </ComboBox>
                     <TextBlock x:Name="AdapterHint" Style="{StaticResource Hint}" Visibility="Collapsed"/>
                     <TextBlock Text="快速分享" Style="{StaticResource Section}"/>
-                    <ComboBox x:Name="AndroidProtocol" Header="Android 设备" Style="{StaticResource Choice}">
+                    <ComboBox x:Name="NameMode" Header="对其他设备显示的名称" Style="{StaticResource Choice}">
+                        <ComboBoxItem Content="设备名称（默认）"/>
+                        <ComboBoxItem Content="账户名称"/>
+                        <ComboBoxItem Content="CX Drop"/>
+                        <ComboBoxItem Content="自定义"/>
+                    </ComboBox>
+                    <TextBox x:Name="CustomName" Visibility="Collapsed" Margin="0,8,0,0" MaxLength="48" MinWidth="0" MinHeight="44"
+                             PlaceholderText="输入自定义名称" AutomationProperties.Name="自定义传输名称"/>
+                    <TextBlock x:Name="NamePreview" Style="{StaticResource Hint}"/>
+                    <TextBlock Text="附近设备和传输网页会显示此名称。互传联盟的蓝牙列表可能只显示前几个字。" Style="{StaticResource Hint}"/>
+                    <ComboBox x:Name="AndroidProtocol" Header="Android 设备" Margin="0,12,0,0" Style="{StaticResource Choice}">
                         <ComboBoxItem Content="自动选择（推荐）"/>
                         <ComboBoxItem Content="仅 Quick Share"/>
                         <ComboBoxItem Content="仅互传联盟"/>

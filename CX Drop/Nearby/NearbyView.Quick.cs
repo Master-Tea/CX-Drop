@@ -4,7 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Windows.ApplicationModel;
 using Windows.Storage;
+using Windows.System;
 using Windows.System.Profile;
 using Windows.UI.Core;
 using Windows.UI.Xaml;
@@ -21,6 +23,26 @@ namespace CX_Drop
         private AndroidDiscovery _quick;
         private readonly ObservableCollection<QuickPeer> _quickPeers = new ObservableCollection<QuickPeer>();
         private readonly DispatcherTimer _quickTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+
+        private static bool SupportsNearShareSettings()
+        {
+            if (AnalyticsInfo.VersionInfo.DeviceFamily != "Windows.Desktop") return false;
+            var architecture = Package.Current.Id.Architecture;
+            return architecture == ProcessorArchitecture.X86 || architecture == ProcessorArchitecture.X64;
+        }
+
+        private async void NearShareSettings_Click(object sender, RoutedEventArgs e)
+        {
+            int generation = _generation;
+            try
+            {
+                // Windows 10: Shared experiences. Windows 11: Nearby sharing.
+                if (await Launcher.LaunchUriAsync(new Uri("ms-settings:crossdevice"))) return;
+            }
+            catch (Exception) { /* Settings may be disabled by policy. */ }
+            if (_active && generation == _generation && NearShareSettingsButton.Visibility == Visibility.Visible)
+                StatusText.Text = "无法打开就近共享设置。请在 Windows 设置中搜索“就近共享”。";
+        }
 
         private void EndQuick()
         {
@@ -46,15 +68,31 @@ namespace CX_Drop
         private void QuickStop_Click(object sender, RoutedEventArgs args)
         {
             EndQuick();
-            StatusText.Text = "已停止，设备不再可见。";
+            StatusText.Text = Receiving ? "已停止接收，附近设备无法再发现本机。" : "已停止查找设备。";
         }
 
         private async void StartQuick(bool receiving)
         {
-            if (_quick != null || _operation != null || !CanStartDirect()) return;
+            if (!_active || _quick != null || _operation != null || !CanStartDirect()) return;
             if (!receiving && (_selected.Count < 1 || _selected.Count > NearbyProtocol.MaxFiles))
             { StatusText.Text = "请先选择 1 到 100 个文件。"; return; }
-            var current = _quick = new AndroidDiscovery(Dispatcher, AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Mobile", _android);
+            AndroidDiscovery current = null;
+            try
+            {
+                current = _quick = new AndroidDiscovery(_viewDispatcher, AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Mobile", _android, _displayName);
+                ConfigureDiscovery(current, receiving);
+                await current.Start(receiving);
+            }
+            catch (Exception ex)
+            {
+                if (!_active || current != _quick) return;
+                EndQuick();
+                StatusText.Text = $"无法开始查找，请检查蓝牙和 Wi-Fi。（{ex.HResult:X8}）";
+            }
+        }
+
+        private void ConfigureDiscovery(AndroidDiscovery current, bool receiving)
+        {
             RefreshActions();
             LastBatchPanel.Visibility = Visibility.Collapsed;
             QuickLive.Visibility = Visibility.Visible;
@@ -62,14 +100,18 @@ namespace CX_Drop
             Scroller.ChangeView(null, 0, null, true);
             QuickTargets.ItemsSource = _quickPeers;
             QuickTargets.Visibility = Show(!receiving);
+            WindowsManual.Visibility = Show(!receiving);
+            WindowsAddress.Text = "";
             QuickStop.Label = receiving ? "停止接收" : "停止查找";
             QuickHeading.Text = receiving ? current.Local.Name : "附近的设备";
-            QuickDetails.Text = receiving ? "在 Android 分享菜单中选择上面的设备名。3 分钟后自动隐藏。" : "请核对设备名称，点选后发送。";
-            StatusText.Text = "正在准备 Android 分享…";
+            QuickDetails.Text = receiving ? "在 Android 分享菜单中选择上面的设备名。3 分钟后自动隐藏。" : "Windows：设为“附近的所有人”，同一网络优先选 IP 地址条目。\nMac：同一网络，隔空投送设为“所有人”。若搜不到，可改用“其他设备 → 浏览器直连”。";
+            if (receiving && _android.Alliance && !AllianceRadio.SupportsServiceData)
+                QuickDetails.Text += "\n旧版 CatShare 补丁显示为 CX Drop " + current.Local.Id + "。";
+            StatusText.Text = receiving ? "正在准备从安卓接收…" : "正在查找安卓、Windows 电脑和 Mac…";
             current.Notice = message =>
             {
                 if (_quick != current || _operation != null) return;
-                foreach (var peer in _quickPeers.Where(p => !current.Available(p.Alliance)).ToArray()) _quickPeers.Remove(peer);
+                foreach (var peer in _quickPeers.Where(p => !current.Available(p)).ToArray()) _quickPeers.Remove(peer);
                 StatusText.Text = message;
             };
             current.Failed = error => { if (_quick == current) { StopNetwork(); StatusText.Text = error; } };
@@ -87,7 +129,6 @@ namespace CX_Drop
             current.Incoming = (source, connection, wifi) => QuickTransfer(source, null, connection, wifi);
             _quickTimer.Tick += QuickTick;
             _quickTimer.Start();
-            await current.Start(receiving);
         }
 
         private void ShowQuickBatch(ReceivedBatch batch)
@@ -107,6 +148,23 @@ namespace CX_Drop
             if (_shareTarget && confirmed) SharedFilesSent?.Invoke();
         }
 
+        private void WindowsConnect_Click(object sender, RoutedEventArgs args)
+        {
+            if (_quick == null || _operation != null || Receiving) return;
+            try
+            {
+                var peer = NearShareDiscovery.Manual(WindowsAddress.Text.Trim());
+                var source = _quick.Choose(peer);
+                if (source == null) throw new IOException("请重新查找 Windows 电脑。");
+                QuickTransfer(source, peer, null);
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = ex is IOException ? ex.Message : "无法读取局域网地址，请检查 Wi-Fi 后重试。";
+                Scroller.ChangeView(null, 0, null, true);
+            }
+        }
+
         private void QuickTarget_Click(object sender, ItemClickEventArgs args)
         {
             var peer = args.ClickedItem as QuickPeer;
@@ -117,7 +175,7 @@ namespace CX_Drop
 
         private async void QuickTransfer(QuickDiscovery current, QuickPeer target, IFrameChannel connection, WifiOffer wifi = null)
         {
-            if (_quick?.Owns(current) != true || _operation != null) { connection?.Dispose(); return; }
+            if (_quick?.Owns(current) != true || _operation != null) { TransferCleanup.Try(() => connection?.Dispose()); return; }
             using (var operation = new CancellationTokenSource(TimeSpan.FromSeconds(25)))
             {
                 _operation = operation;
@@ -126,10 +184,33 @@ namespace CX_Drop
                 bool receiving = target == null;
                 QuickSession session = null;
                 AllianceSession alliance = null;
+                NearShareSender windows = null;
+                AirDropSender mac = null;
                 _cancelRequested = false;
-                StatusText.Text = receiving ? "正在读取请求…" : "正在连接 " + target.Name + "…";
+                StatusText.Text = receiving ? "正在读取请求…" : "正在连接 " + (target.Name ?? target.Address) + "…";
                 try
                 {
+                    if (target?.AirDrop != null || target?.Windows == true)
+                    {
+                        void Status(string text)
+                        {
+                            var ignored = _viewDispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+                            { if (_operation == operation && _decision == null) StatusText.Text = text; });
+                        }
+                        if (target.AirDrop != null) mac = new AirDropSender(current.Local.Name, operation, ProgressFor(operation, "发送到 Mac"), Status);
+                        else windows = new NearShareSender(current.Local.Name, operation, ProgressFor(operation, "发送到 Windows"), Status);
+                        var list = mac != null ? await mac.Prepare(selected) : await windows.Prepare(selected);
+                        operation.CancelAfter(65000);
+                        string note = mac != null ? "无法验证 Apple 身份。仅在可信网络发送，请核对 Mac 的名称和 IP 地址，并在 Mac 上接受隔空投送。" :
+                            target.Name == null ? "手动连接无法验证电脑名称。请对照电脑的 Wi-Fi 或以太网属性核对 IPv4 地址，确认无误后再发送。" :
+                            "请核对电脑名称。发送后，请在电脑的系统通知中选择保存。";
+                        if (!await AskAsync(operation, mac != null ? "局域网 AirDrop · 确认发送" : "Windows 就近共享 · 确认发送",
+                            $"{target.Name ?? "手动连接"}  ·  {target.Route}\n{selected.Count} 个文件  ·  {DataSize(list.Total)}",
+                            string.Join("\n", list.Names), note, false, null, "发送")) return;
+                        if (mac != null) await mac.Send(target, current.StopAirDropBeacon); else await windows.Send(target);
+                        if (_operation == operation) ShowQuickSent(selected.Count, true);
+                        return;
+                    }
                     if (wifi != null || target?.Alliance == true)
                     {
                         alliance = new AllianceSession(current.Local, operation, ProgressFor(operation, receiving ? "Wi-Fi 接收中" : "Wi-Fi 发送中"));
@@ -139,6 +220,7 @@ namespace CX_Drop
                             if (!await AskAsync(operation, "加入互传临时网络？", QuickIdentity.CleanName(wifi.Ssid), "",
                                 "仅在刚刚选择了本机时加入。对方连接等待时间很短，请尽快确认。", false, null, "加入", 10)) return;
                             operation.CancelAfter(25000);
+                            alliance.Stage = "加入互传临时 Wi-Fi";
                             var host = await current.JoinAlliance(wifi, operation.Token);
                             var folder = await FileHelper.GetTempFolderAsync();
                             var staging = ApplicationData.Current.TemporaryFolder;
@@ -154,7 +236,7 @@ namespace CX_Drop
                             operation.CancelAfter(65000);
                             if (!await AskAsync(operation, "互传联盟 · 确认发送", $"发往 {target.Name}  ·  {DataSize(list.Total)}",
                                 string.Join("\n", list.Names), "将创建临时 Wi-Fi。请确认接收设备，互传联盟不显示安全码。", false, null, "发送")) return;
-                            operation.CancelAfter(40000);
+                            operation.CancelAfter(65000);
                             bool confirmed = await Task.Run(() => current.SendAlliance(target, alliance));
                             if (_operation == operation) ShowQuickSent(selected.Count, confirmed);
                         }
@@ -172,7 +254,7 @@ namespace CX_Drop
                         "确认两台设备上的四位数字相同。", false, code, "发送");
                     session.Status = text =>
                     {
-                        var ignored = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+                        var ignored = _viewDispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
                         { if (_operation == operation && _decision == null) StatusText.Text = text; });
                     };
                     session.Progress = ProgressFor(operation, receiving ? "Wi-Fi 接收中" : "Wi-Fi 发送中");
@@ -195,15 +277,20 @@ namespace CX_Drop
                 catch (Exception ex)
                 {
                     if (_operation != operation) return;
-                    string stage = alliance?.Stage ?? session?.Stage ?? "连接设备";
+                    string stage = mac?.Stage ?? windows?.Stage ?? alliance?.Stage ?? session?.Stage ?? "连接设备";
                     string reason = operation.IsCancellationRequested ? "等待超时，请重新发起分享。" :
+                        windows != null && NearShareDiscovery.Unreachable(ex) ? (target.ViaBluetooth ?
+                            "蓝牙连接不可达。请先配对，或重新查找并选择 IP 地址条目，也可输入电脑 IPv4 地址。" :
+                            $"无法通过局域网到达 {target.Address}。请核对两端子网、VPN 路由和访客网络隔离。") :
                         ex is InvalidDataException || ex is IOException || ex is InvalidOperationException ? ex.Message :
+                        mac != null ? "请检查 Mac 是否允许所有人隔空投送，或改用浏览器直连。" :
+                        windows != null ? "请检查电脑的就近共享范围、蓝牙或专用网络。" :
                         stage == "保存文件" ? "请检查可用空间和文件夹权限。" : "请保持两台设备的 Wi-Fi 开启后再试。";
                     StatusText.Text = _cancelRequested ? "已取消传输。" : $"{stage}失败\n{reason}（{ex.HResult:X8}）";
                 }
                 finally
                 {
-                    connection?.Dispose();
+                    if (connection != null) TransferCleanup.Try(connection.Dispose);
                     if (_operation == operation)
                     {
                         _operation = null;

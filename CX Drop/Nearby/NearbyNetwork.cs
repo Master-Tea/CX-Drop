@@ -31,7 +31,7 @@ namespace CX_Drop.Nearby
         public event Action<NearbyPeer> Found;
         public event Action<StreamSocket> Incoming;
 
-        public NearbyNetwork(CoreDispatcher dispatcher)
+        public NearbyNetwork(CoreDispatcher dispatcher, string displayName)
         {
             _dispatcher = dispatcher;
             var primary = NetworkInformation.GetInternetConnectionProfile()?.NetworkAdapter?.NetworkAdapterId;
@@ -50,7 +50,7 @@ namespace CX_Drop.Nearby
             bool desktop = version.DeviceFamily == "Windows.Desktop";
             bool relay = desktop && ulong.TryParse(version.DeviceFamilyVersion, out number) &&
                 ((number >> 16) & 0xffff) >= 19041;
-            Local = new NearbyPeer(_address.CanonicalName, desktop, relay);
+            Local = new NearbyPeer(_address.CanonicalName, desktop, relay, name: displayName);
             _listener = new StreamSocketListener();
         }
 
@@ -79,14 +79,14 @@ namespace CX_Drop.Nearby
                 _discovery = new DatagramSocket();
                 _discovery.MessageReceived += MessageReceived;
                 await _discovery.BindServiceNameAsync(Port, _address.IPInformation.NetworkAdapter);
+                if (_closed) return false;
                 _discovery.JoinMulticastGroup(new HostName(Group));
                 return await AnnounceAsync(true);
             }
             catch
             {
                 // TCP remains available on access points that don't support multicast.
-                _discovery?.Dispose();
-                _discovery = null;
+                StopDiscovery();
                 return false;
             }
         }
@@ -131,7 +131,8 @@ namespace CX_Drop.Nearby
 
         private async void ConnectionReceived(StreamSocketListener sender, StreamSocketListenerConnectionReceivedEventArgs args)
         {
-            var socket = args.Socket;
+            var socket = TransferCleanup.AcceptedSocket(args);
+            if (socket == null) return;
             bool handedOff = false;
             try
             {
@@ -144,7 +145,7 @@ namespace CX_Drop.Nearby
                 });
             }
             catch { /* The view may have closed while dispatching. */ }
-            finally { if (!handedOff) socket.Dispose(); }
+            finally { if (!handedOff) TransferCleanup.Try(socket.Dispose); }
         }
 
         public async Task ConnectAsync(StreamSocket socket, string address, CancellationToken ct)
@@ -158,12 +159,17 @@ namespace CX_Drop.Nearby
         {
             if (_closed) return;
             _closed = true;
-            _listener.ConnectionReceived -= ConnectionReceived;
-            _listener.Dispose();
+            TransferCleanup.Try(() => _listener.ConnectionReceived -= ConnectionReceived);
+            TransferCleanup.Try(_listener.Dispose);
+            StopDiscovery();
+        }
+
+        private void StopDiscovery()
+        {
             if (_discovery != null)
             {
-                _discovery.MessageReceived -= MessageReceived;
-                _discovery.Dispose();
+                TransferCleanup.Try(() => _discovery.MessageReceived -= MessageReceived);
+                TransferCleanup.Try(_discovery.Dispose);
                 _discovery = null;
             }
         }

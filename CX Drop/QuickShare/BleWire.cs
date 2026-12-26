@@ -14,11 +14,17 @@ namespace CX_Drop.QuickShare
     {
         public string Name { get; internal set; }
         internal bool ViaBluetooth => BleAddress != 0 || ClassicAddress != 0;
-        internal bool Alliance;
-        public string Route => Alliance ? "互传联盟 · Wi-Fi 直连" : !ViaBluetooth ? "Quick Share · 当前网络" : "Quick Share · 蓝牙握手 → Wi-Fi";
+        internal bool Alliance, Windows;
+        internal AirDropEndpoint AirDrop;
+        internal string LocalAddress;
+        public string Glyph => Windows || AirDrop != null ? "\uE7F8" : "\uE8EA";
+        public string Route => AirDrop != null ? "AirDrop（实验性） · " + Address :
+            Windows ? "Windows 就近共享 · " + (ViaBluetooth ? "蓝牙尾号 " + (ClassicAddress & 0xffff).ToString("X4") : Address) :
+            Alliance ? "互传联盟 · Wi-Fi 直连" : !ViaBluetooth ? "Quick Share · 当前网络" : "Quick Share · 蓝牙握手 → Wi-Fi";
         internal string Id, Address;
         internal int Port;
         internal ulong BleAddress, ClassicAddress;
+        internal bool? RandomAddress;
         internal DateTime Seen = DateTime.UtcNow;
     }
 

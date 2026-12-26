@@ -11,6 +11,7 @@ using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Input;
 using CX_Drop.Helpers;
 using CX_Drop.Models;
+using CX_Drop.Nearby;
 
 namespace CX_Drop
 {
@@ -23,16 +24,21 @@ namespace CX_Drop
         {
             bool pending = list == PendingList;
             var previous = pending ? pendingPreviews : receivedPreviews;
-            previous?.Cancel();
+            if (previous != null) TransferCleanup.Try(previous.Cancel);
             previous?.Dispose();
             var source = new CancellationTokenSource();
             if (pending) pendingPreviews = source;
             else receivedPreviews = source;
-            list.ItemsSource = files.Select(f => new FileItem
-            {
-                Source = f, FileName = f.Name, FileSize = -1
-            }).ToArray();
+            list.ItemsSource = files.Select(CreateRow).ToArray();
             if (pending) QueueSummary.Text = $"待发送  ·  {files.Count} 个文件";
+        }
+
+        private static FileItem CreateRow(StorageFile file)
+        {
+            var row = new FileItem { Source = file, FileSize = -1 };
+            try { row.FileName = file.Name; }
+            catch (Exception) { row.FileName = "文件已不可用"; row.MarkUnavailable(); }
+            return row;
         }
 
         private void ShowReceived(IReadOnlyList<StorageFile> files)
@@ -43,18 +49,26 @@ namespace CX_Drop
 
         private void ClearRows()
         {
-            fileMenu?.Hide();
+            if (fileMenu != null) TransferCleanup.Try(fileMenu.Hide);
             fileMenu = null;
-            pendingPreviews?.Cancel();
+            if (pendingPreviews != null) TransferCleanup.Try(pendingPreviews.Cancel);
             pendingPreviews?.Dispose();
-            receivedPreviews?.Cancel();
+            if (receivedPreviews != null) TransferCleanup.Try(receivedPreviews.Cancel);
             receivedPreviews?.Dispose();
             pendingPreviews = receivedPreviews = null;
             PendingList.ItemsSource = ReceivedList.ItemsSource = null;
         }
 
-        internal void SetViewport(double height)
+        private void SetViewport(double width, double height)
         {
+            // Keep both tabs accessible in a narrow desktop window. On phones
+            // the system settings shortcut is hidden entirely.
+            bool compact = width < 420;
+            SettingsLabel.Visibility = Show(!compact);
+            const double actionWidth = 144;
+            NearShareSettingsButton.Width = compact ? 44 : actionWidth;
+            FindButton.Width = compact ? 112 : actionWidth;
+
             // Reserve space for the header, tabs and commands on short phones.
             PendingList.MaxHeight = ReceivedList.MaxHeight = Math.Max(120, Math.Min(360, height * 0.43));
             QuickTargets.MaxHeight = Math.Max(108, Math.Min(260, height * 0.34));
@@ -63,8 +77,9 @@ namespace CX_Drop
         private async void FileRow_Loading(ListViewBase sender, ContainerContentChangingEventArgs e)
         {
             var source = sender == PendingList ? pendingPreviews : receivedPreviews;
-            if (!e.InRecycleQueue && source != null && e.Item is FileItem row)
-                await FilePreview.LoadAsync(row, source.Token);
+            if (!(e.Item is FileItem row)) return;
+            if (e.InRecycleQueue) { FilePreview.Recycle(row); return; }
+            if (source != null) await FilePreview.LoadAsync(row, source.Token);
         }
 
         private void File_RightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -85,16 +100,19 @@ namespace CX_Drop
 
         private async Task DetailsAsync(FileItem row)
         {
+            if (!_active || row?.Source == null) return;
+            int generation = _generation;
             var f = row.Source;
-            var info = f.Name + "\n\n类型：" + (string.IsNullOrWhiteSpace(f.DisplayType) ? "文件" : f.DisplayType);
+            var info = row.DisplayFileName;
             try
             {
+                info += "\n\n类型：" + (string.IsNullOrWhiteSpace(f.DisplayType) ? "文件" : f.DisplayType);
                 var properties = await f.GetBasicPropertiesAsync();
                 info += $"\n大小：{FilePreview.Size((long)properties.Size)}（{properties.Size:N0} 字节）\n修改时间：{properties.DateModified:g}";
                 if (!string.IsNullOrEmpty(f.Path)) info += "\n位置：" + f.Path;
             }
             catch { info += "\n无法读取详细信息。"; }
-            if (!_active || _operation != null) return;
+            if (!_active || _operation != null || generation != _generation) return;
             var text = new TextBlock { Text = info, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
             var scroll = new ScrollViewer { Content = text, HorizontalScrollMode = ScrollMode.Disabled,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -103,7 +121,7 @@ namespace CX_Drop
 
         private void OpenFileMenu(FrameworkElement anchor)
         {
-            if (!_active || _operation != null || !(anchor.DataContext is FileItem row)) return;
+            if (!_active || fileMenu != null || _operation != null || !(anchor.DataContext is FileItem row)) return;
             var file = row.Source;
             var flyout = new MenuFlyout();
             void Add(string label, Action action)
@@ -115,7 +133,9 @@ namespace CX_Drop
             Add("打开", () => Launch(file, false));
             Add("打开方式", () => Launch(file, true));
             Add("文件详情", async () => await DetailsAsync(row));
-            if (!_shareTarget && _manager != null) Add("系统共享", () => Share(new[] { file }));
+            // Let the phone dismiss the row menu before opening the system share UI.
+            bool shareAfterClose = false;
+            if (!_shareTarget && _manager != null) Add("系统共享", () => shareAfterClose = true);
             if (PendingList.Items.Contains(row) && !_shareTarget)
             {
                 flyout.Items.Add(new MenuFlyoutSeparator());
@@ -128,8 +148,14 @@ namespace CX_Drop
                 });
             }
             fileMenu = flyout;
-            flyout.Closed += (s, e) => { if (fileMenu == flyout) fileMenu = null; };
-            flyout.ShowAt(anchor);
+            flyout.Closed += (s, e) =>
+            {
+                if (fileMenu != s) return;
+                fileMenu = null;
+                if (shareAfterClose && _active && _operation == null) Share(new[] { file });
+            };
+            try { flyout.ShowAt(anchor); }
+            catch (Exception) { fileMenu = null; /* The row was recycled. */ }
         }
 
         private async void Launch(StorageFile file, bool choose)

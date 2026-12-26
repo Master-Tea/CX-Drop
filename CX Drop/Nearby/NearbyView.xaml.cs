@@ -24,6 +24,7 @@ namespace CX_Drop
         private readonly ObservableCollection<NearbyPeer> _peers = new ObservableCollection<NearbyPeer>();
         private readonly Dictionary<NearbyPeer, DateTime> _seen = new Dictionary<NearbyPeer, DateTime>();
         private readonly DispatcherTimer _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
+        private readonly CoreDispatcher _viewDispatcher;
         private NearbyNetwork _network;
         private DataTransferManager _manager;
         private PendingFileQueue _pending = new PendingFileQueue();
@@ -48,24 +49,55 @@ namespace CX_Drop
         internal event Action MenuRequested;
         internal event Action HeaderChanged;
         internal string ModeName => ModeTitle.Text;
-        internal bool CanConfigure => SettingsButton.IsEnabled;
+        internal bool CanConfigure => _active && !_shareTarget && ReadyPanel.IsHitTestVisible && !Discovering && _operation == null;
+        private MenuFlyout _deviceMenu;
         internal void ShowSettings(FrameworkElement anchor)
         {
-            if (CanConfigure) SettingsButton.Flyout.ShowAt(anchor);
+            if (!CanConfigure || _deviceMenu != null) return;
+            try
+            {
+                // Use the visible header in this window. The system share target
+                // has its own chooser and never needs to construct this flyout.
+                var menu = new MenuFlyout();
+                var devices = new MenuFlyoutItem { Text = "安卓/Windows PC/Mac 设备" };
+                var other = new MenuFlyoutItem { Text = "其他设备" };
+                devices.Click += (s, e) => SelectDeviceMode(false);
+                other.Click += (s, e) => SelectDeviceMode(true);
+                menu.Items.Add(devices);
+                menu.Items.Add(other);
+                menu.Closed += (s, e) => { if (_deviceMenu == s) _deviceMenu = null; };
+                _deviceMenu = menu;
+                menu.ShowAt(anchor);
+            }
+            catch (Exception)
+            {
+                _deviceMenu = null;
+                StatusText.Text = "请关闭当前菜单后重试。";
+            }
+        }
+
+        private void HideDeviceMenu()
+        {
+            var menu = _deviceMenu;
+            _deviceMenu = null;
+            if (menu != null) TransferCleanup.Try(menu.Hide);
         }
         internal event Action ViewFilesRequested;
         internal event Action SharedFilesSent;
         internal bool Transferring => _operation != null;
         private bool _shareTarget;
+        private readonly bool _canOpenNearShareSettings = SupportsNearShareSettings();
+        private string _displayName = TransferName.App;
         internal Func<bool> BrowserRunning;
 
         public NearbyView()
         {
             InitializeComponent();
-            SizeChanged += (s, e) => SetViewport(e.NewSize.Height);
+            _viewDispatcher = Dispatcher;
+            SizeChanged += (s, e) => SetViewport(e.NewSize.Width, e.NewSize.Height);
             PeerList.ItemsSource = _peers;
             StatusText.RegisterPropertyChangedCallback(TextBlock.TextProperty, (s, p) =>
-                StatusText.Visibility = Show(!string.IsNullOrEmpty(StatusText.Text)));
+                StatusPanel.Visibility = Show(!string.IsNullOrEmpty(StatusText.Text)));
             ConnectionMode.SelectionChanged += ModeChanged;
             Directions.SelectionChanged += (s, e) =>
             {
@@ -94,7 +126,6 @@ namespace CX_Drop
             Windows.UI.Xaml.Automation.AutomationProperties.SetName(MenuButton, _shareTarget ? "返回选择传输方式" : "打开导航菜单");
             Directions.SelectedIndex = 0;
             _active = true;
-            SettingsButton.IsEnabled = false;
             ReadyPanel.IsHitTestVisible = false;
             int generation = ++_generation;
             if (!_shareTarget)
@@ -113,7 +144,9 @@ namespace CX_Drop
             LastBatchPanel.Visibility = Visibility.Collapsed;
             Scroller.ChangeView(null, 0, null, true);
             SetBusy(false);
-            SettingsButton.IsEnabled = false;
+            var name = await TransferName.LoadAsync();
+            if (generation != _generation) return;
+            _displayName = name;
             if (_shareTarget) SelectFiles(shared);
             else if (selected.Count > 0)
             {
@@ -140,7 +173,6 @@ namespace CX_Drop
                 }
             }
             else RefreshPendingFiles();
-            SettingsButton.IsEnabled = true;
             ReadyPanel.IsHitTestVisible = true;
             await ApplyModeAsync();
             if (_shareTarget && !_otherDevices && generation == _generation) StartQuick(false);
@@ -160,7 +192,7 @@ namespace CX_Drop
                 Application.Current.Suspending -= Suspending;
                 Application.Current.Resuming -= Resuming;
             }
-            if (_manager != null) _manager.DataRequested -= DataRequested;
+            if (_manager != null) TransferCleanup.Try(() => _manager.DataRequested -= DataRequested);
             _manager = null;
             _sharing = null;
             _received = null;
@@ -168,18 +200,30 @@ namespace CX_Drop
             // the share target owns a separate, short-lived selection.
             _pending = new PendingFileQueue();
             ClearRows();
-            SettingsButton.Flyout.Hide();
+            HideDeviceMenu();
             SelectionText.Text = LastBatchText.Text = "";
         }
 
         private void Suspending(object sender, SuspendingEventArgs e)
         {
+            if (!_active) return;
             if (_operation != null || _direct != null || _wireless != null || _quick != null) StatusText.Text = "应用挂起时已结束连接，请重新发起传输。";
             StopNetwork();
         }
         private async void Resuming(object sender, object e)
         {
-            await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, async () => await ApplyModeAsync());
+            // Resuming is raised on a worker. A picker may already have returned
+            // or a new search may have started by the time this reaches the UI.
+            try
+            {
+                Task restart = Task.CompletedTask;
+                await _viewDispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+                {
+                    if (_active && Lan && _network == null && !Discovering) restart = StartNetworkAsync();
+                });
+                await restart;
+            }
+            catch (Exception) { /* Dispatcher closed while resuming. */ }
         }
 
         private async Task StartNetworkAsync()
@@ -188,11 +232,12 @@ namespace CX_Drop
             StopNetwork();
             _starting = true;
             int generation = _generation;
+            NearbyNetwork network = null;
             IdentityText.Text = "正在连接局域网…";
             NetworkText.Text = "";
             try
             {
-                var network = _network = new NearbyNetwork(Dispatcher);
+                network = _network = new NearbyNetwork(_viewDispatcher, _displayName);
                 network.Found += Found;
                 network.Incoming += Incoming;
                 bool discovery = await network.StartAsync();
@@ -203,16 +248,22 @@ namespace CX_Drop
             }
             catch (Exception ex)
             {
-                if (generation != _generation || !_starting) return;
+                if (generation != _generation || !_starting || network != _network) return;
                 StopNetwork();
                 IdentityText.Text = "暂时无法连接";
                 NetworkText.Text = ex is InvalidOperationException ? ex.Message : "请检查网络和端口 45829，点击刷新重试。";
             }
-            finally { if (generation == _generation) _starting = false; }
+            finally { if (network == _network && generation == _generation) _starting = false; }
         }
 
         private void StopNetwork()
         {
+            // Detach first: cancellation may complete a pending confirmation or
+            // transfer synchronously and re-enter the view during navigation.
+            var operation = _operation;
+            _operation = null;
+            if (operation != null) TransferCleanup.Try(operation.Cancel);
+            ClearDecision();
             StopDirect();
             EndPeer();
             _timer.Stop();
@@ -220,9 +271,6 @@ namespace CX_Drop
             _starting = false;
             _network?.Dispose();
             _network = null;
-            ClearDecision();
-            _operation?.Cancel();
-            _operation = null;
             _seen.Clear();
             _peers.Clear();
             SetBusy(false);
@@ -245,7 +293,8 @@ namespace CX_Drop
         private async void Refresh_Click(object sender, RoutedEventArgs e)
         {
             if (_operation != null || _starting) return;
-            if (_network == null || !await _network.AnnounceAsync(true)) await StartNetworkAsync();
+            var network = _network;
+            if (network == null || (!await network.AnnounceAsync(true) && network == _network)) await StartNetworkAsync();
         }
 
         private void Found(NearbyPeer peer)
@@ -302,10 +351,10 @@ namespace CX_Drop
             bool quick = !_otherDevices, browser = _otherDevices && ConnectionMode.SelectedIndex == 1, lan = Lan;
             bool selected = _selected.Count > 0;
             bool ready = !Discovering && _operation == null;
-            SettingsButton.IsEnabled = ready;
             Directions.Visibility = Show(ready);
-            ModeTitle.Text = quick ? "Android 设备" : "其他设备";
-            AndroidFootnote.Visibility = Show(quick);
+            ModeTitle.Text = quick ? "安卓/Windows/Mac" : "其他设备";
+            AndroidFootnote.Visibility = Show(quick && (!ready || Receiving));
+            AndroidFootnote.Text = Receiving ? "Quick Share · 互传联盟" : "Quick Share · 互传联盟 · 就近共享 · AirDrop（实验性）";
             ConnectionMode.Visibility = Show(_otherDevices && ready);
             LanPanel.Visibility = Show(lan);
             LanSend.Visibility = Show(!Receiving);
@@ -332,14 +381,19 @@ namespace CX_Drop
             HeaderChanged?.Invoke();
             ListenButton.Visibility = Show(PeerMode || quick);
             SelectionGlyph.Glyph = selected ? "\uE8A5" : "\uE8E5";
-            SendTitle.FontSize = selected ? 18 : 24;
-            SendTitle.Text = selected ? $"已选择 {_selected.Count} 个文件" : quick ? "发送到 Android" : browser ? "通过浏览器分享" : "发送到 CX Drop";
-            SelectionText.Text = selected ? "" : quick ? $"请在 Android 上开启 {_android.Label}，让对方设备可见。" :
+            SendTitle.FontSize = selected ? 18 : 20;
+            SendTitle.Text = selected ? $"已选择 {_selected.Count} 个文件" : quick ? "发送到附近设备" : browser ? "通过浏览器分享" : "发送到 CX Drop";
+            SelectionText.Text = selected ? "" : quick ? "选择文件后，点“查找设备”选择接收方。" :
                 browser ? "只有选中的文件会出现在对方的传输页。" : lan ? "选择文件，再从附近的设备中选择接收方。" : "让对方在 CX Drop 中点“开始接收”。";
             ReceiveTitle.Text = quick ? "从 Android 接收" : browser ? "通过浏览器接收" : lan ? "在局域网内接收" : "从 CX Drop 接收";
             ReceiveHint.Text = quick ? $"点“开始接收”，再从 Android 分享菜单选择 {_android.Label}。" :
                 browser ? "创建传输页后，让对方在浏览器中上传文件。" : lan ? "保持此页打开，等待对方选择本机。" : "打开 Wi-Fi，再让对方在“发送”页选择本机。";
-            RouteHint.Visibility = Show(ready && (quick || lan));
+            PlatformRoutes.Visibility = Show(ready && quick && !Receiving);
+            AndroidRoute.Text = selected ? _android.Route : $"开启 {_android.Label}。";
+            WindowsRoute.Text = selected ? "就近共享 · 同一专用网络或蓝牙" : "将“就近共享”设为“附近的所有人”。";
+            MacRoute.Text = selected ? "AirDrop（实验性）· 仅支持在局域网开放服务的设备" : "在访达中打开“隔空投送”，允许“所有人”发现（实验性）。";
+            RouteHint.Visibility = Show(ready && (lan || (quick && Receiving)));
+            NearShareSettingsButton.Visibility = Show(ready && quick && _canOpenNearShareSettings);
             RouteHint.Text = lan ? "局域网传输未加密，建议仅在可信网络使用。" : _android.Route;
         }
 
@@ -399,7 +453,7 @@ namespace CX_Drop
 
         private void SetBusy(bool busy)
         {
-            if (busy) SettingsButton.Flyout.Hide();
+            if (busy) HideDeviceMenu();
             OfferPanel.Visibility = Decisions.Visibility = Visibility.Collapsed;
             ReadyPanel.Visibility = Show(!busy);
             ProgressPanel.Visibility = Show(busy);
@@ -414,11 +468,11 @@ namespace CX_Drop
 
         private async Task RunAsync(StreamSocket socket, Func<CancellationTokenSource, Task> transfer)
         {
-            using (socket)
+            try
             {
                 if ((_network == null && _wireless == null && _direct == null) || _operation != null || _picking) return;
                 using (var op = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
-                using (op.Token.Register(socket.Dispose))
+                using (op.Token.CloseOnCancel(socket))
                 {
                     _operation = op;
                     try { await transfer(op); }
@@ -442,13 +496,14 @@ namespace CX_Drop
                     }
                 }
             }
+            finally { TransferCleanup.Try(socket.Dispose); }
         }
 
         private Action<long, long> ProgressFor(CancellationTokenSource op, string action)
         {
             return (done, total) =>
             {
-                var ignored = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+                var ignored = _viewDispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
                 {
                     if (_operation != op) return;
                     Progress.IsIndeterminate = false;
@@ -459,11 +514,22 @@ namespace CX_Drop
             };
         }
 
+        private StreamSocket CreateSocket()
+        {
+            try { return new StreamSocket(); }
+            catch (Exception ex)
+            {
+                StatusText.Text = $"无法建立连接，请检查网络后重试。（{ex.HResult:X8}）";
+                return null;
+            }
+        }
+
         private async void Connect_Click(object sender, RoutedEventArgs e)
         {
             if (_network == null) { await StartNetworkAsync(); if (_network == null) return; }
             var address = AddressBox.Text.Trim();
-            var socket = new StreamSocket();
+            var socket = CreateSocket();
+            if (socket == null) return;
             await RunAsync(socket, async op =>
             {
                 SetBusy(true);
@@ -489,7 +555,8 @@ namespace CX_Drop
             bool relay = peer.CanRelay && RelayCheck.IsChecked == true;
             var files = _selected;
             var network = _network;
-            var socket = new StreamSocket();
+            var socket = CreateSocket();
+            if (socket == null) return;
             await RunAsync(socket, async op =>
             {
                 SetBusy(true);
@@ -542,14 +609,14 @@ namespace CX_Drop
         private async Task<bool> AskAsync(CancellationTokenSource op, string title, string summary, string names, string note, bool receive,
             string code = null, string confirm = null, int seconds = 60)
         {
-            var answer = new TaskCompletionSource<bool>();
+            var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(op.Token))
             using (deadline.Token.Register(() => answer.TrySetResult(false)))
             {
                 var timeout = TimeSpan.FromSeconds(seconds);
                 var expires = DateTimeOffset.Now.Add(timeout);
                 deadline.CancelAfter(timeout);
-                await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+                await _viewDispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
                 {
                     if (_operation != op || answer.Task.IsCompleted) { answer.TrySetResult(false); return; }
                     _decision = answer;
@@ -568,14 +635,14 @@ namespace CX_Drop
                     if (receive) _incomingToast.Show(summary, expires);
                 });
                 bool accepted = await answer.Task.ConfigureAwait(false);
-                await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+                await _viewDispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
                 {
                     if (_operation != op || _decision != answer) return;
                     ClearDecision();
                     SetBusy(accepted);
                     StatusText.Text = accepted ? (receive ? "正在接收…" : "正在连接…") : "已拒绝或确认超时。";
                 });
-                return accepted;
+                return accepted && !op.IsCancellationRequested;
             }
         }
 
@@ -584,7 +651,7 @@ namespace CX_Drop
         private void Cancel_Click(object sender, RoutedEventArgs e)
         {
             _cancelRequested = true;
-            _operation?.Cancel();
+            if (_operation != null) TransferCleanup.Try(_operation.Cancel);
         }
         private void Share_Click(object sender, RoutedEventArgs e) => Share(_selected);
         private void Forward_Click(object sender, RoutedEventArgs e) => Share(_received?.Files);
@@ -608,13 +675,20 @@ namespace CX_Drop
         {
             var files = _sharing;
             _sharing = null;
-            if (files == null || files.Count == 0)
+            try
             {
-                args.Request.FailWithDisplayText("请先选择要共享的文件。");
-                return;
+                if (!_active || files == null || files.Count == 0)
+                {
+                    args.Request.FailWithDisplayText("请先选择要共享的文件。");
+                    return;
+                }
+                args.Request.Data.Properties.Title = DescribeFiles(files);
+                args.Request.Data.SetStorageItems(files, true);
             }
-            args.Request.Data.Properties.Title = DescribeFiles(files);
-            args.Request.Data.SetStorageItems(files, true);
+            catch (Exception)
+            {
+                try { args.Request.FailWithDisplayText("文件已不可用，请重新选择。"); } catch { }
+            }
         }
     }
 }

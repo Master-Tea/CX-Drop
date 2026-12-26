@@ -125,6 +125,7 @@
   </PropertyGroup>
   <PropertyGroup>
     <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
+    <DefineConstants Condition="'$(Platform)' == 'ARM'">$(DefineConstants);ARM32</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="App.xaml.cs">
@@ -146,10 +147,33 @@
     <Compile Include="Nearby\NearbyView.Quick.cs" />
     <Compile Include="Nearby\NearbyView.Files.cs" />
     <Compile Include="Nearby\PendingFileQueue.cs" />
+    <Compile Include="Nearby\TransferCleanup.cs" />
     <Compile Include="Helpers\FilePreview.cs" />
+    <Compile Include="Helpers\TransferName.cs" />
     <Compile Include="Helpers\IncomingShareToast.cs" />
     <Compile Include="QuickShare\LiveDrop\*.cs" />
-    <Compile Include="QuickShare\*.cs" />
+    <Compile Include="QuickShare\AirDropDiscovery.cs" />
+    <Compile Include="QuickShare\AirDropHttp.cs" />
+    <Compile Include="QuickShare\AirDropPlist.cs" />
+    <Compile Include="QuickShare\AirDropSender.cs" />
+    <Compile Include="QuickShare\AllianceAdapter.cs" />
+    <Compile Include="QuickShare\AllianceRadio.cs" />
+    <Compile Include="QuickShare\AllianceSession.cs" />
+    <Compile Include="QuickShare\AllianceTls.cs" />
+    <Compile Include="QuickShare\AllianceWire.cs" />
+    <Compile Include="QuickShare\AndroidDiscovery.cs" />
+    <Compile Include="QuickShare\BleWire.cs" />
+    <Compile Include="QuickShare\CdpSecurity.cs" />
+    <Compile Include="QuickShare\CdpWire.cs" />
+    <Compile Include="QuickShare\NearShareDiscovery.cs" />
+    <Compile Include="QuickShare\NearShareSender.cs" />
+    <Compile Include="QuickShare\NearShareValues.cs" />
+    <Compile Include="QuickShare\QuickClassic.cs" />
+    <Compile Include="QuickShare\QuickDiscovery.cs" />
+    <Compile Include="QuickShare\QuickFiles.cs" />
+    <Compile Include="QuickShare\QuickRadio.cs" />
+    <Compile Include="QuickShare\QuickSession.cs" />
+    <Compile Include="QuickShare\QuickWire.cs" />
     <Compile Include="Nearby\DirectLink.cs" />
     <Compile Include="Nearby\DirectPeer.cs" />
     <Compile Include="Nearby\DirectExchange.cs" />
@@ -241,7 +265,7 @@
     <Content Include="Assets\Wide310x150Logo.scale-125.png" />
     <Content Include="Assets\Wide310x150Logo.scale-150.png" />
     <Content Include="Assets\Wide310x150Logo.scale-400.png" />
-    <None Include="Package.StoreAssociation.xml" />
+    <None Include="Package.StoreAssociation.xml" Condition="Exists('Package.StoreAssociation.xml')" />
     <Content Include="Properties\Default.rd.xml" />
     <Content Include="Assets\LockScreenLogo.scale-200.png" />
     <Content Include="Assets\SplashScreen.scale-200.png" />
@@ -285,6 +309,13 @@
     <VisualStudioVersion>14.0</VisualStudioVersion>
   </PropertyGroup>
   <Import Project="$(MSBuildExtensionsPath)\Microsoft\WindowsXaml\v$(VisualStudioVersion)\Microsoft.Windows.UI.Xaml.CSharp.targets" />
+  <!-- VS 2017 can refresh .g.i.cs while leaving a previous Release .g.cs
+       connector in place. Invalidate the XAML cache only for outdated pages. -->
+  <Target Name="RefreshOutdatedReleaseXaml" BeforeTargets="MarkupCompilePass1"
+          Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true'"
+          Inputs="@(Page)" Outputs="@(Page->'$(IntermediateOutputPath)%(RelativeDir)%(Filename).g.cs')">
+    <Delete Files="$(XamlSavedStateFilePath);@(Page->'$(IntermediateOutputPath)%(RelativeDir)%(Filename).g.cs');@(Page->'$(IntermediateOutputPath)%(RelativeDir)%(Filename).g.cs.backup')" />
+  </Target>
   <!-- To modify your build process, add your task inside one of the targets below and uncomment it. 
        Other similar extension points exist, see Microsoft.Common.targets.
   <Target Name="BeforeBuild">

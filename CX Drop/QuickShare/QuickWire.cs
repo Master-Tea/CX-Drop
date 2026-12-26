@@ -24,9 +24,9 @@ namespace CX_Drop.QuickShare
         internal readonly byte[] Info;
         internal readonly string Instance;
 
-        internal QuickIdentity(bool phone)
+        internal QuickIdentity(bool phone, string displayName = null)
         {
-            Name = "CX Drop " + Id;
+            Name = Helpers.TransferName.OrApp(displayName);
             Info = QuickShareFrames.BuildEndpointInfo(Name, phone ? 1 : 3);
             Instance = ProtocolUtilities.Base64Url(new byte[] { 0x23, (byte)Id[0], (byte)Id[1], (byte)Id[2], (byte)Id[3], 0xfc, 0x9f, 0x5e, 0, 0 });
         }
@@ -44,8 +44,7 @@ namespace CX_Drop.QuickShare
 
         internal static string CleanName(string value)
         {
-            var safe = new string((value ?? "").Where(c => !char.IsControl(c) && (c < '\u202a' || c > '\u202e') &&
-                (c < '\u2066' || c > '\u2069')).Take(48).ToArray()).Trim();
+            var safe = Helpers.TransferName.Clean(value);
             return safe.Length == 0 ? "Android" : safe;
         }
     }

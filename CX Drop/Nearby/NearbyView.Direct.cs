@@ -23,10 +23,9 @@ namespace CX_Drop
         private bool _openingBrowser, _browserSent;
         private readonly DispatcherTimer _linkTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(3) };
 
-        private async void Device_Click(object sender, RoutedEventArgs e)
+        private async void SelectDeviceMode(bool other)
         {
-            bool other = sender == OtherDevices;
-            if (!_active || !CanConfigure || other == _otherDevices) return;
+            if (!CanConfigure || other == _otherDevices) return;
             _otherDevices = other;
             ++_generation;
             StatusText.Text = "";
@@ -74,7 +73,7 @@ namespace CX_Drop
         {
             EndPeer();
             StopPeer.Label = receiving ? "停止等待" : "取消查找";
-            var peer = _wireless = new DirectPeer(Dispatcher);
+            var peer = _wireless = new DirectPeer(Dispatcher, _displayName);
             peer.Status += message => { if (_wireless == peer) StatusText.Text = message; };
             peer.Failed += message =>
             {
@@ -84,7 +83,7 @@ namespace CX_Drop
             };
             peer.Incoming += async socket =>
             {
-                if (peer != _wireless) { socket.Dispose(); return; }
+                if (peer != _wireless) { TransferCleanup.Try(socket.Dispose); return; }
                 await RunAsync(socket, async op =>
                 {
                     SetBusy(true);
@@ -102,6 +101,7 @@ namespace CX_Drop
 
         private bool CanStartDirect()
         {
+            if (!_active || _operation != null || Discovering || _picking) return false;
             if (BrowserRunning?.Invoke() != true) return true;
             StatusText.Text = "请先在主界面关闭网页服务器，避免它同时分享临时文件夹。";
             return false;
@@ -110,9 +110,9 @@ namespace CX_Drop
         private void WaitPeer_Click(object sender, RoutedEventArgs e)
         {
             if (!CanStartDirect()) return;
-            var peer = BeginPeer(true);
             try
             {
+                var peer = BeginPeer(true);
                 StatusText.Text = "等待接收 · 请让对方选择尾号 " + peer.Local.Id.Substring(0, 4).ToUpperInvariant() + " 的设备。";
                 peer.Listen();
             }
@@ -128,10 +128,11 @@ namespace CX_Drop
             if (!CanStartDirect()) return;
             if (_selected.Count == 0) { StatusText.Text = "请先选择要发送的文件。"; return; }
             if (_selected.Count > NearbyProtocol.MaxFiles) { StatusText.Text = "每批最多 100 个文件。"; return; }
-            var peer = BeginPeer(false);
+            DirectPeer peer = null;
             StatusText.Text = "正在查找等待接收的 CX Drop…";
             try
             {
+                peer = BeginPeer(false);
                 var targets = await peer.FindAsync();
                 if (_wireless != peer) return;
                 if (targets.Count == 0)
@@ -166,7 +167,8 @@ namespace CX_Drop
             }
             var target = matches[0];
             var files = _selected;
-            var socket = new StreamSocket();
+            var socket = CreateSocket();
+            if (socket == null) return;
             await RunAsync(socket, async op =>
             {
                 SetBusy(true);
@@ -247,7 +249,7 @@ namespace CX_Drop
             {
                 var folder = await FileHelper.GetTempFolderAsync();
                 if (!_active || !_openingBrowser || generation != _generation) return;
-                var exchange = new DirectExchange(published, FileHelper.GetSizeLimitBytes(), ApplicationData.Current.TemporaryFolder, folder);
+                var exchange = new DirectExchange(published, FileHelper.GetSizeLimitBytes(), ApplicationData.Current.TemporaryFolder, folder, _displayName);
                 var link = _direct = new DirectLink(Dispatcher, exchange);
                 link.Failed += message =>
                 {
@@ -299,14 +301,14 @@ namespace CX_Drop
         private async void BrowserRequest(DirectLink link, DirectExchange exchange, StreamSocket socket,
             DirectExchange.Request request, Stream input, Stream output)
         {
-            if (_direct != link) { socket.Dispose(); return; }
+            if (_direct != link) { TransferCleanup.Try(socket.Dispose); return; }
             if (_operation != null)
             {
-                using (socket)
                 using (var timeout = new CancellationTokenSource(3000))
                 {
                     try { await DirectExchange.RespondAsync(output, "409 Conflict", "对方正在传输，请稍后重试。", timeout.Token); }
                     catch { }
+                    finally { TransferCleanup.Try(socket.Dispose); }
                 }
                 return;
             }
