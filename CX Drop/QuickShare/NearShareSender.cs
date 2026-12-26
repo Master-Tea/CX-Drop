@@ -87,11 +87,11 @@ namespace CX_Drop.QuickShare
 
         private string targetName;
         private uint lastSequence;
-        private async Task<CdpFrame> Next(byte type)
+        internal async Task<CdpFrame> Next(CdpWire connection, byte type)
         {
             for (int i = 0; i < 32; i++)
             {
-                var msg = await wire.Receive();
+                var msg = await connection.Receive();
                 if (msg.Type == 7) throw new IOException("电脑已结束就近共享。");
                 if (msg.Type == 5) continue;
                 if (msg.Type == 2)
@@ -107,11 +107,18 @@ namespace CX_Drop.QuickShare
                     if (remote.Length > 0 && !remote.Equals(targetName, StringComparison.OrdinalIgnoreCase) &&
                         !Helpers.TransferName.Clean(remote, 17).Equals(targetName, StringComparison.OrdinalIgnoreCase))
                         throw new IOException("电脑名称与发现时不符，已停止发送。");
-                    await wire.Send(2, new byte[] { 0, 1, 17 });
+                    await connection.Send(2, new byte[] { 0, 1, 17 });
                     continue;
                 }
                 CdpReader.Require(msg.Sequence > lastSequence);
                 lastSequence = msg.Sequence;
+                // Windows sends an authenticated CDP ReliabilityResponse after
+                // StartTransfer. It does not indicate acceptance or completion.
+                if (msg.Type == 6)
+                {
+                    CdpReader.Require(msg.Body.Left == 4);
+                    continue;
+                }
                 if (msg.Type == 3 && msg.Body.Left > 0)
                 {
                     byte control = msg.Body.Byte();
@@ -127,7 +134,7 @@ namespace CX_Drop.QuickShare
         private async Task<ulong> Channel(string id, ulong request)
         {
             await wire.Send(3, new CdpWriter().Byte(0).Text(id).Text("NearSharePlatform").U16(0).Text("").ToArray(), request: request);
-            var response = await Next(3);
+            var response = await Next(wire, 3);
             CdpReader.Require(response.Reply == request);
             if (response.Body.Byte() != 0) throw new IOException("电脑未开放就近共享，请在系统设置中选择“附近的所有人”。");
             ulong channel = response.Body.U64();
@@ -143,7 +150,7 @@ namespace CX_Drop.QuickShare
             var values = new NearShareValues { ["ControlMessage"] = NearShareValues.Handshake,
                 ["MaxPlatformVersion"] = 1u, ["MinPlatformVersion"] = 1u, ["OperationId"] = operation };
             await wire.Send(4, values.Encode(0), handshake);
-            var reply = await Next(4);
+            var reply = await Next(wire, 4);
             CdpReader.Require(reply.Channel == handshake);
             ValidateHandshake(reply.Body);
             return await Channel(operation.ToString("D").ToUpperInvariant(), 2);
@@ -200,7 +207,7 @@ namespace CX_Drop.QuickShare
             {
                 while (true)
                 {
-                    var request = await Next(4);
+                    var request = await Next(wire, 4);
                     CdpReader.Require(request.Channel == channel);
                     var values = NearShareValues.Read(request.Body, out var id);
                     uint action = values.Get<uint>("ControlMessage");

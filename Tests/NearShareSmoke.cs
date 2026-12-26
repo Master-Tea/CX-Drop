@@ -119,6 +119,31 @@ internal static partial class NearbySmoke
             Check(plain.Raw(plain.Left).SequenceEqual(bytes.Take(16384)), "CDP encrypted payload");
             record[56] ^= 1;
             try { CdpFrame.Parse(record, b); throw new Exception("Bad MAC accepted"); } catch (InvalidDataException) { }
+            // Native Windows sends a transport status before requesting the first blob.
+            using (var timeout = new CancellationTokenSource(5000))
+            using (var stream = new MemoryStream())
+            {
+                var sender = new NearShareSender("Test", timeout, (n, total) => { }, s => { });
+                var input = new CdpWire(stream, Stream.Null, timeout.Token) { Security = b };
+                void Frame(byte type, uint seq, byte[] data)
+                {
+                    var frame = new CdpFrame { Type = type, Sequence = seq, Session = input.Session | 0x80000000UL, Channel = 24 };
+                    var packetBytes = a.Protect(frame, data, 0, data.Length);
+                    stream.Write(packetBytes, 0, packetBytes.Length);
+                }
+                Frame(6, 5, new byte[4]);
+                Frame(4, 6, new NearShareValues { ["ControlMessage"] = NearShareValues.Fetch, ["ContentId"] = 0u,
+                    ["BlobPosition"] = 0UL, ["BlobSize"] = 102400u }.Encode(12));
+                Frame(6, 7, new byte[3]);
+                stream.Position = 0;
+                var next = await sender.Next(input, 4);
+                var fetch = NearShareValues.Read(next.Body, out var requestId);
+                Check(next.Channel == 24 && next.Sequence == 6 && requestId == 12 && fetch.Get<uint>("ControlMessage") == NearShareValues.Fetch,
+                    "Reliability response interrupted Windows file request");
+                try { await sender.Next(input, 4); throw new Exception("Malformed reliability response accepted"); }
+                catch (InvalidDataException) { }
+                Console.WriteLine("PASS native Windows reliability response before first file request and invalid status length");
+            }
             using (var stream = new MemoryStream())
             {
                 var wire = new CdpWire(Stream.Null, stream, new CancellationToken(true)) { Security = a };
@@ -129,6 +154,24 @@ internal static partial class NearbySmoke
             }
         }
         Console.WriteLine("PASS MS-CDP encrypted fragment, invalid signature and MAC rejection, local cancellation");
+        if (Environment.GetEnvironmentVariable("CX_NEARSHARE_NATIVE") == "send-test-file")
+        using (var timeout = new CancellationTokenSource(15000))
+        using (var socket = new StreamSocket())
+        using (timeout.Token.CloseOnCancel(socket))
+        {
+            var file = await staging.CreateFileAsync("CX-Drop-Test-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".bin");
+            File.WriteAllBytes(file.Path, bytes);
+            Console.WriteLine("Native test offer: " + file.Name);
+            using (var hash = System.Security.Cryptography.SHA256.Create())
+                Console.WriteLine("SHA256: " + BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", ""));
+            await socket.ConnectAsync(new HostName("127.0.0.1"), "5040").AsTask(timeout.Token);
+            long sent = 0;
+            var sender = new NearShareSender("CX Drop Test", timeout, (n, total) => sent = n, Console.WriteLine);
+            await sender.Prepare(new[] { file });
+            await sender.Transfer(socket.InputStream.AsStreamForRead(), socket.OutputStream.AsStreamForWrite(), null);
+            Check(sent == bytes.Length, "Native transfer length");
+            Console.WriteLine("PASS native Windows file transfer with completion receipt");
+        }
         if (Environment.GetEnvironmentVariable("CX_NEARSHARE_NATIVE") == "1")
         using (var timeout = new CancellationTokenSource(10000))
         using (var socket = new StreamSocket())
