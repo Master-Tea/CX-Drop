@@ -110,7 +110,7 @@ namespace CX_Drop.Pages
             string android;
             try { android = QuickShare.AndroidOptions.Load().Label; }
             catch (Exception) { android = "Quick Share 或互传联盟"; }
-            AndroidHint.Text = "安卓：" + android + "。Windows：系统就近共享。Mac：局域网 AirDrop（实验性）。";
+            AndroidHint.Text = "安卓：" + android + "。Windows：系统就近共享。也支持局域网隔空投送（实验性）。";
             OtherButton.IsEnabled = QuickButton.IsEnabled = files.Count <= NearbyProtocol.MaxFiles;
             ExitButton.IsEnabled = true;
             Feedback.Text = feedback + (QuickButton.IsEnabled ? "" : $" 快速分享一次最多发送 {NearbyProtocol.MaxFiles} 个文件。");

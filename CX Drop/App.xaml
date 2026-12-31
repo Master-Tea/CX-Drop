@@ -35,7 +35,7 @@
         <Style x:Key="FileRows" TargetType="ListViewItem">
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Padding" Value="0"/>
-            <Setter Property="MinHeight" Value="60"/>
+            <Setter Property="MinHeight" Value="48"/>
         </Style>
         <Style x:Key="FileMeta" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{ThemeResource SystemControlForegroundBaseMediumBrush}"/>

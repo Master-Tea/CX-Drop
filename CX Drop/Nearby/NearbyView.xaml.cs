@@ -59,7 +59,7 @@ namespace CX_Drop
                 // Use the visible header in this window. The system share target
                 // has its own chooser and never needs to construct this flyout.
                 var menu = new MenuFlyout();
-                var devices = new MenuFlyoutItem { Text = "安卓/Windows PC/Mac 设备" };
+                var devices = new MenuFlyoutItem { Text = "附近设备" };
                 var other = new MenuFlyoutItem { Text = "其他设备" };
                 devices.Click += (s, e) => SelectDeviceMode(false);
                 other.Click += (s, e) => SelectDeviceMode(true);
@@ -352,9 +352,9 @@ namespace CX_Drop
             bool selected = _selected.Count > 0;
             bool ready = !Discovering && _operation == null;
             Directions.Visibility = Show(ready);
-            ModeTitle.Text = quick ? "安卓/Windows/Mac" : "其他设备";
-            AndroidFootnote.Visibility = Show(quick && (!ready || Receiving));
-            AndroidFootnote.Text = Receiving ? "Quick Share · 互传联盟" : "Quick Share · 互传联盟 · 就近共享 · AirDrop（实验性）";
+            ModeTitle.Text = quick ? "附近设备" : "其他设备";
+            AndroidFootnote.Visibility = Show(quick && Receiving);
+            AndroidFootnote.Text = "Quick Share · 互传联盟";
             ConnectionMode.Visibility = Show(_otherDevices && ready);
             LanPanel.Visibility = Show(lan);
             LanSend.Visibility = Show(!Receiving);
@@ -370,6 +370,8 @@ namespace CX_Drop
             ShareBtn.Visibility = Show(queued && lan && !_shareTarget);
             FindButton.Visibility = Show(queued && (PeerMode || quick));
             QuickStop.Visibility = Show(searching);
+            WindowsManualCommand.Visibility = Show(searching && !Receiving);
+            WindowsManualCommand.Label = _showWindowsManual ? "隐藏手动连接" : "手动连接 Windows";
             StopPeer.Visibility = Show(directSearch);
             CancelButton.Visibility = Show(transferring);
             CommandHint.Text = queued ? $"{_selected.Count} 项" :
@@ -391,7 +393,6 @@ namespace CX_Drop
             PlatformRoutes.Visibility = Show(ready && quick && !Receiving);
             AndroidRoute.Text = selected ? _android.Route : $"开启 {_android.Label}。";
             WindowsRoute.Text = selected ? "就近共享 · 同一专用网络或蓝牙" : "将“就近共享”设为“附近的所有人”。";
-            MacRoute.Text = selected ? "AirDrop（实验性）· 仅支持在局域网开放服务的设备" : "在访达中打开“隔空投送”，允许“所有人”发现（实验性）。";
             RouteHint.Visibility = Show(ready && (lan || (quick && Receiving)));
             NearShareSettingsButton.Visibility = Show(ready && quick && _canOpenNearShareSettings);
             RouteHint.Text = lan ? "局域网传输未加密，建议仅在可信网络使用。" : _android.Route;

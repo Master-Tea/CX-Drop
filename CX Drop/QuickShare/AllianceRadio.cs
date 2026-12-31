@@ -25,6 +25,7 @@ namespace CX_Drop.QuickShare
     {
         private static readonly Guid Marker = new Guid("00003331-0000-1000-8000-008123456789");
         private static readonly Guid Service = Uuid(0x9955), Status = Uuid(0x9954), Setup = Uuid(0x9953);
+        private static readonly TimeSpan MergeWindow = TimeSpan.FromSeconds(3);
         private static Guid Uuid(int id) => new Guid(id, 0, 0x1000, 0x80, 0, 0, 0x80, 0x5f, 0x9b, 0x34, 0xfb);
         private readonly QuickIdentity local;
         private readonly Org.BouncyCastle.Crypto.AsymmetricCipherKeyPair keys = AllianceTls.NewKey();
@@ -33,6 +34,18 @@ namespace CX_Drop.QuickShare
         private GattLocalCharacteristic setup;
         private volatile bool closed;
         private int taken;
+        private readonly object fragmentGate = new object();
+        private readonly Dictionary<ulong, AdvertisementParts> fragments = new Dictionary<ulong, AdvertisementParts>();
+
+        private sealed class AdvertisementParts
+        {
+            internal bool HasMarker;
+            internal DateTime MarkerAt;
+            internal byte[] Prefix, Suffix;
+            internal DateTime PrefixAt, SuffixAt;
+            internal string Name;
+            internal bool? RandomAddress;
+        }
         internal Action<QuickPeer> Found;
         internal Action<WifiOffer> Incoming;
         internal Action<string> Failed;
@@ -103,6 +116,63 @@ namespace CX_Drop.QuickShare
             while (end < 28 && section[end] != 0) end++;
             return new QuickPeer { BleAddress = address, Id = section[10].ToString("x2") + section[11].ToString("x2"),
                 Name = QuickIdentity.CleanName(Encoding.UTF8.GetString(section, 12, end - 12)) };
+        }
+
+        // Windows can deliver the alliance UUID, the six-byte device-id prefix,
+        // and the 27-byte name/id suffix in separate advertisement callbacks.
+        // Keep only short-lived fragments for each BLE address and publish after
+        // one coherent record has arrived.
+        internal QuickPeer ObserveAdvertisement(ulong address, bool marked, IEnumerable<byte[]> sections,
+            DateTime seen, bool? randomAddress = null)
+        {
+            lock (fragmentGate)
+            {
+                foreach (var key in fragments.Where(pair => (seen - pair.Value.MarkerAt).TotalSeconds > 10 &&
+                    (pair.Value.MarkerAt != default(DateTime) || (seen - pair.Value.PrefixAt).TotalSeconds > 10)).Select(pair => pair.Key).ToArray())
+                    fragments.Remove(key);
+                if (fragments.Count >= 128 && !fragments.ContainsKey(address)) fragments.Clear();
+                if (!fragments.TryGetValue(address, out var parts)) fragments[address] = parts = new AdvertisementParts();
+                if (marked) { parts.HasMarker = true; parts.MarkerAt = seen; }
+                if (randomAddress.HasValue) parts.RandomAddress = randomAddress;
+
+                foreach (var section in sections ?? Enumerable.Empty<byte[]>())
+                {
+                    if (section == null || section.Length < 2) continue;
+                    int length = section.Length - 2;
+                    if (length == 6 && section[0] != 0xff && section[1] <= 0x0f &&
+                        (marked || parts.HasMarker) && PrintableId(section, 2, 6))
+                    {
+                        parts.Prefix = section.Skip(2).Take(6).ToArray();
+                        parts.PrefixAt = seen;
+                    }
+                    else if (length == 27 && (marked || parts.HasMarker) && PrintableId(section, 2, 10))
+                    {
+                        parts.Suffix = section.Skip(2).Take(10).ToArray();
+                        parts.SuffixAt = seen;
+                        parts.Name = Encoding.UTF8.GetString(section.Skip(12).Take(16).ToArray()).Trim('\0', ' ', '\t');
+                    }
+                }
+
+                if (!parts.HasMarker || parts.Prefix == null || parts.Suffix == null || string.IsNullOrWhiteSpace(parts.Name)) return null;
+                var oldest = new[] { parts.MarkerAt, parts.PrefixAt, parts.SuffixAt }.Min();
+                var newest = new[] { parts.MarkerAt, parts.PrefixAt, parts.SuffixAt }.Max();
+                if (oldest == default(DateTime) || newest - oldest > MergeWindow) return null;
+                return new QuickPeer
+                {
+                    Name = QuickIdentity.CleanName(parts.Name),
+                    Id = Encoding.ASCII.GetString(parts.Prefix.Concat(parts.Suffix).ToArray()),
+                    BleAddress = address,
+                    Alliance = true,
+                    RandomAddress = parts.RandomAddress
+                };
+            }
+        }
+
+        private static bool PrintableId(byte[] bytes, int offset, int count)
+        {
+            for (int i = offset; i < offset + count; i++)
+                if (bytes[i] < 0x21 || bytes[i] > 0x7e) return false;
+            return true;
         }
 
         internal async Task Start(bool receiving)
@@ -193,18 +263,26 @@ namespace CX_Drop.QuickShare
             try
             {
                 var ad = args.Advertisement;
-                foreach (var section in ad.GetSectionsByType(0x16))
+                var sections = ad.GetSectionsByType(0x16).Select(section => section.Data.ToArray()).ToArray();
+                bool marked = ad.ServiceUuids.Contains(Marker);
+                bool? randomAddress = null;
+                if (ApiInformation.IsPropertyPresent("Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementReceivedEventArgs", "BluetoothAddressType"))
                 {
-                    var peer = Parse(section.Data.ToArray(), args.BluetoothAddress, ad.ServiceUuids.Contains(Marker));
-                    if (peer == null || closed) continue;
-                    if (ApiInformation.IsPropertyPresent("Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementReceivedEventArgs", "BluetoothAddressType"))
-                    {
-                        var type = args.BluetoothAddressType;
-                        if (type == BluetoothAddressType.Random || type == BluetoothAddressType.Public)
-                            peer.RandomAddress = type == BluetoothAddressType.Random;
-                    }
-                    Found?.Invoke(peer);
+                    var type = args.BluetoothAddressType;
+                    if (type == BluetoothAddressType.Random || type == BluetoothAddressType.Public)
+                        randomAddress = type == BluetoothAddressType.Random;
                 }
+                foreach (var section in sections)
+                {
+                    // A stock alliance suffix also uses a 27-byte service-data
+                    // payload, but begins with the ten-character second half of
+                    // its device ID instead of CatShare's eight reserved bytes.
+                    var stockSuffix = section.Length == 29 && PrintableId(section, 2, 10);
+                    var legacy = stockSuffix ? null : Parse(section, args.BluetoothAddress);
+                    if (legacy != null && !closed) Found?.Invoke(legacy);
+                }
+                var peer = ObserveAdvertisement(args.BluetoothAddress, marked, sections, DateTime.UtcNow, randomAddress);
+                if (peer != null && !closed) Found?.Invoke(peer);
             }
             catch (Exception) { /* A scan response may expire as the scanner stops. */ }
         }

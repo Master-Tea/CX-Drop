@@ -33,7 +33,7 @@ namespace CX_Drop.QuickShare
             if (offer.Names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Length)
                 throw new InvalidDataException("请将同名文件分开发送。");
             if (offer.Names.Any(n => n.StartsWith("._", StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(n) > 255))
-                throw new InvalidDataException("Mac 可能忽略以 ._ 开头或过长的文件名，请重命名后发送。");
+                throw new InvalidDataException("接收设备可能忽略以 ._ 开头或过长的文件名，请重命名后发送。");
             return offer;
         }
 
@@ -74,7 +74,7 @@ namespace CX_Drop.QuickShare
 
         internal void Transfer(QuickPeer peer, AirDropHttp http, Action stopBeacon = null)
         {
-            Step("等待 Mac 接受 AirDrop", 90000);
+            Step("等待对方接受隔空投送", 90000);
             string id = Guid.NewGuid().ToString("D").ToUpperInvariant();
             var ask = new Map {
                 ["TransferID"] = new Map { ["id"] = id }, ["TransferType"] = new Map { ["files"] = new Map() },
@@ -90,7 +90,7 @@ namespace CX_Drop.QuickShare
             stopBeacon?.Invoke();
             if (answer.Length > 0 && AirDropPlist.ReceiverName(answer) != peer.Name)
                 throw new IOException("AirDrop 设备名称已变化，请重新查找。");
-            Step("向 Mac 发送文件", 60000);
+            Step("正在发送文件", 60000);
             long total = offer.Total;
             http.Upload(id, total, stream =>
             {

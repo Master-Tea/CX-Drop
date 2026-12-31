@@ -126,8 +126,9 @@ namespace CX_Drop
             ActionText.Text = quick?.ModeName ?? "";
             ActionIcon.Glyph = settings ? "\uE72B" : quick == null ? "\uE72C" : "\uE70D";
             ActionIcon.Margin = new Thickness(quick == null ? 0 : 8, 0, 0, 0);
+            HeaderAction.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
             HeaderAction.IsEnabled = quick == null || quick.CanConfigure;
-            var hint = settings ? "返回" : quick == null ? "刷新文件列表" : "选择安卓/Windows PC/Mac 设备或其他设备";
+            var hint = quick == null ? "刷新文件列表" : "选择附近设备或其他设备";
             ToolTipService.SetToolTip(HeaderAction, hint);
             AutomationProperties.SetName(HeaderAction, hint);
         }

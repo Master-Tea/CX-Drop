@@ -65,7 +65,7 @@ namespace CX_Drop.QuickShare
                 token.ThrowIfCancellationRequested();
                 browser.ServicesReceived += Services;
                 Advertise(false);
-                notice("正在查找同一网络上的 Mac…");
+                notice("正在查找同一网络上的设备…");
                 for (int i = 0; ; i++)
                 {
                     // Older Macs use the original v1 hint. Only switch while

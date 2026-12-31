@@ -70,8 +70,10 @@ namespace CX_Drop
             FindButton.Width = compact ? 112 : actionWidth;
 
             // Reserve space for the header, tabs and commands on short phones.
-            PendingList.MaxHeight = ReceivedList.MaxHeight = Math.Max(120, Math.Min(360, height * 0.43));
-            QuickTargets.MaxHeight = Math.Max(108, Math.Min(260, height * 0.34));
+            // Compact phone rows keep four files and three nearby devices in
+            // their respective viewports on a short 4.5-inch display.
+            PendingList.MaxHeight = ReceivedList.MaxHeight = Math.Max(192, Math.Min(260, height * 0.32));
+            QuickTargets.MaxHeight = Math.Max(150, Math.Min(200, height * 0.25));
         }
 
         private async void FileRow_Loading(ListViewBase sender, ContainerContentChangingEventArgs e)

@@ -21,6 +21,7 @@ namespace CX_Drop
     {
         private AndroidOptions _android;
         private AndroidDiscovery _quick;
+        private bool _showWindowsManual;
         private readonly ObservableCollection<QuickPeer> _quickPeers = new ObservableCollection<QuickPeer>();
         private readonly DispatcherTimer _quickTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
 
@@ -52,6 +53,8 @@ namespace CX_Drop
             _quickTimer.Stop();
             _quickTimer.Tick -= QuickTick;
             current.Dispose();
+            _showWindowsManual = false;
+            WindowsManual.Visibility = Visibility.Collapsed;
             Searching.IsIndeterminate = false;
             QuickLive.Visibility = Visibility.Collapsed;
             QuickDetails.Text = "";
@@ -100,14 +103,15 @@ namespace CX_Drop
             Scroller.ChangeView(null, 0, null, true);
             QuickTargets.ItemsSource = _quickPeers;
             QuickTargets.Visibility = Show(!receiving);
-            WindowsManual.Visibility = Show(!receiving);
+            _showWindowsManual = false;
+            WindowsManual.Visibility = Visibility.Collapsed;
             WindowsAddress.Text = "";
             QuickStop.Label = receiving ? "停止接收" : "停止查找";
             QuickHeading.Text = receiving ? current.Local.Name : "附近的设备";
-            QuickDetails.Text = receiving ? "在 Android 分享菜单中选择上面的设备名。3 分钟后自动隐藏。" : "Windows：设为“附近的所有人”，同一网络优先选 IP 地址条目。\nMac：同一网络，隔空投送设为“所有人”。若搜不到，可改用“其他设备 → 浏览器直连”。";
+            QuickDetails.Text = receiving ? "在 Android 分享菜单中选择上面的设备名。3 分钟后自动隐藏。" : "请在对方设备开启接收并保持页面打开。";
             if (receiving && _android.Alliance && !AllianceRadio.SupportsServiceData)
                 QuickDetails.Text += "\n旧版 CatShare 补丁显示为 CX Drop " + current.Local.Id + "。";
-            StatusText.Text = receiving ? "正在准备从安卓接收…" : "正在查找安卓、Windows 电脑和 Mac…";
+            StatusText.Text = receiving ? "正在准备从安卓接收…" : "正在查找附近设备…";
             current.Notice = message =>
             {
                 if (_quick != current || _operation != null) return;
@@ -165,6 +169,15 @@ namespace CX_Drop
             }
         }
 
+        private void WindowsManual_Click(object sender, RoutedEventArgs args)
+        {
+            if (_quick == null || Receiving) return;
+            _showWindowsManual = !_showWindowsManual;
+            WindowsManual.Visibility = Show(_showWindowsManual);
+            WindowsManualCommand.Label = _showWindowsManual ? "隐藏手动连接" : "手动连接 Windows";
+            if (_showWindowsManual) Scroller.ChangeView(null, Scroller.ScrollableHeight, null, true);
+        }
+
         private void QuickTarget_Click(object sender, ItemClickEventArgs args)
         {
             var peer = args.ClickedItem as QuickPeer;
@@ -197,11 +210,11 @@ namespace CX_Drop
                             var ignored = _viewDispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
                             { if (_operation == operation && _decision == null) StatusText.Text = text; });
                         }
-                        if (target.AirDrop != null) mac = new AirDropSender(current.Local.Name, operation, ProgressFor(operation, "发送到 Mac"), Status);
+                        if (target.AirDrop != null) mac = new AirDropSender(current.Local.Name, operation, ProgressFor(operation, "正在发送文件"), Status);
                         else windows = new NearShareSender(current.Local.Name, operation, ProgressFor(operation, "发送到 Windows"), Status);
                         var list = mac != null ? await mac.Prepare(selected) : await windows.Prepare(selected);
                         operation.CancelAfter(65000);
-                        string note = mac != null ? "无法验证 Apple 身份。仅在可信网络发送，请核对 Mac 的名称和 IP 地址，并在 Mac 上接受隔空投送。" :
+                        string note = mac != null ? "无法验证接收设备身份。仅在可信网络发送，请核对设备名称和 IP 地址，并在对方设备上确认。" :
                             target.Name == null ? "手动连接无法验证电脑名称。请对照电脑的 Wi-Fi 或以太网属性核对 IPv4 地址，确认无误后再发送。" :
                             "请核对电脑名称。发送后，请在电脑的系统通知中选择保存。";
                         if (!await AskAsync(operation, mac != null ? "局域网 AirDrop · 确认发送" : "Windows 就近共享 · 确认发送",
@@ -283,7 +296,7 @@ namespace CX_Drop
                             "蓝牙连接不可达。请先配对，或重新查找并选择 IP 地址条目，也可输入电脑 IPv4 地址。" :
                             $"无法通过局域网到达 {target.Address}。请核对两端子网、VPN 路由和访客网络隔离。") :
                         ex is InvalidDataException || ex is IOException || ex is InvalidOperationException ? ex.Message :
-                        mac != null ? "请检查 Mac 是否允许所有人隔空投送，或改用浏览器直连。" :
+                        mac != null ? "请检查对方是否开启接收，或改用浏览器直连。" :
                         windows != null ? "请检查电脑的就近共享范围、蓝牙或专用网络。" :
                         stage == "保存文件" ? "请检查可用空间和文件夹权限。" : "请保持两台设备的 Wi-Fi 开启后再试。";
                     StatusText.Text = _cancelRequested ? "已取消传输。" : $"{stage}失败\n{reason}（{ex.HResult:X8}）";

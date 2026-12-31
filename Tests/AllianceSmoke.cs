@@ -76,6 +76,27 @@ internal static partial class NearbySmoke
         var peer = AllianceRadio.Parse(section, 25);
         Check(peer.Name == phone.Name && peer.Id == phone.Id.ToLowerInvariant() && peer.BleAddress == 25, "Alliance discovery");
         Check(AllianceRadio.Parse(new byte[29], 25) == null, "Unrelated service");
+        using (var scanner = new AllianceRadio(phone))
+        {
+            var now = DateTime.UtcNow;
+            var prefix = new byte[] { 0x0a, 0x01 }.Concat(Encoding.ASCII.GetBytes("A1B2C3")).ToArray();
+            var suffix = new byte[29];
+            suffix[0] = 0x34;
+            suffix[1] = 0x12;
+            Encoding.ASCII.GetBytes("D4E5F6A7B8").CopyTo(suffix, 2);
+            Encoding.UTF8.GetBytes("OPPO Reno 10").CopyTo(suffix, 12);
+            suffix[28] = 1;
+            Check(scanner.ObserveAdvertisement(0x1234, true, new[] { prefix }, now) == null,
+                "Alliance primary advertisement must wait for its scan response");
+            var stock = scanner.ObserveAdvertisement(0x1234, false, new[] { suffix }, now.AddMilliseconds(150), true);
+            Check(stock != null && stock.Alliance && stock.Name == "OPPO Reno 10" &&
+                stock.Id == "A1B2C3D4E5F6A7B8" && stock.BleAddress == 0x1234 && stock.RandomAddress == true,
+                "Split stock OPPO/vivo/OnePlus alliance advertisement");
+            Check(scanner.ObserveAdvertisement(0x5678, true, new[] { prefix }, now) == null &&
+                scanner.ObserveAdvertisement(0x5678, false, new[] { suffix }, now.AddSeconds(4)) == null,
+                "Alliance fragments from different advertising windows must not be combined");
+            Console.WriteLine("PASS Alliance split primary/scan-response BLE discovery and stale-fragment rejection");
+        }
         using (var a = new AllianceRadio(phone))
         using (var b = new AllianceRadio(new QuickIdentity(false)))
         {

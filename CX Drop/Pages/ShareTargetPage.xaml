@@ -37,11 +37,11 @@
                         <TextBlock x:Name="FileNames" TextWrapping="Wrap"/>
                     </ScrollViewer>
                     <StackPanel x:Name="Choices" Visibility="Collapsed">
-                        <Button x:Name="QuickButton" Style="{StaticResource Choice}" Click="Quick_Click" AutomationProperties.Name="传输至安卓/Windows PC/Mac 设备">
+                        <Button x:Name="QuickButton" Style="{StaticResource Choice}" Click="Quick_Click" AutomationProperties.Name="查找附近设备">
                             <Grid>
                                 <FontIcon Style="{StaticResource ChoiceIcon}" Glyph="&#xE8EA;"/>
                                 <StackPanel Margin="38,0,0,0">
-                                    <TextBlock Text="传输至安卓/Windows PC/Mac 设备" Style="{StaticResource ChoiceTitle}"/>
+                                    <TextBlock Text="查找附近设备" Style="{StaticResource ChoiceTitle}"/>
                                     <TextBlock x:Name="AndroidHint" Style="{StaticResource Description}"/>
                                 </StackPanel>
                             </Grid>
