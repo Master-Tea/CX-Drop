@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 500" role="img" aria-labelledby="title desc">
+  <title id="title">CX Drop 传输架构</title>
+  <desc id="desc">CX Drop 位于中心，通过网页、快速分享和直连连接浏览器、Android、Windows 和 Mac。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#eff6ff"/>
+      <stop offset="1" stop-color="#f5f3ff"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0078d4"/>
+      <stop offset="1" stop-color="#5b4bd8"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#334155" flood-opacity=".16"/>
+    </filter>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#64748b"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="500" rx="28" fill="url(#bg)"/>
+  <text x="600" y="58" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif" font-size="30" font-weight="700" fill="#0f172a">CX Drop · 一处入口，连接多种设备</text>
+  <text x="600" y="88" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif" font-size="16" fill="#475569">局域网优先，按设备能力选择网页、协议或直连通道</text>
+
+  <g filter="url(#shadow)">
+    <rect x="445" y="175" width="310" height="150" rx="24" fill="url(#core)"/>
+    <circle cx="515" cy="250" r="38" fill="#ffffff" fill-opacity=".18"/>
+    <path d="M493 252h44M515 230v44M500 239l30 30M530 239l-30 30" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
+    <text x="620" y="244" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif" font-size="28" font-weight="700" fill="#fff">CX Drop</text>
+    <text x="620" y="274" text-anchor="middle" font-family="Segoe UI,Microsoft YaHei,sans-serif" font-size="16" fill="#e0e7ff">Windows / Windows Phone</text>
+  </g>
+
+  <g font-family="Segoe UI,Microsoft YaHei,sans-serif" filter="url(#shadow)">
+    <rect x="55" y="145" width="230" height="82" rx="18" fill="#fff"/>
+    <text x="170" y="180" text-anchor="middle" font-size="21" font-weight="700" fill="#0f172a">浏览器</text>
+    <text x="170" y="205" text-anchor="middle" font-size="14" fill="#64748b">HTTP 网页传输</text>
+    <rect x="55" y="285" width="230" height="82" rx="18" fill="#fff"/>
+    <text x="170" y="320" text-anchor="middle" font-size="21" font-weight="700" fill="#0f172a">直连设备</text>
+    <text x="170" y="345" text-anchor="middle" font-size="14" fill="#64748b">Wi-Fi Direct / 局域网</text>
+
+    <rect x="915" y="105" width="230" height="82" rx="18" fill="#fff"/>
+    <text x="1030" y="140" text-anchor="middle" font-size="21" font-weight="700" fill="#0f172a">Android</text>
+    <text x="1030" y="165" text-anchor="middle" font-size="14" fill="#64748b">Quick Share / 互传联盟</text>
+    <rect x="915" y="210" width="230" height="82" rx="18" fill="#fff"/>
+    <text x="1030" y="245" text-anchor="middle" font-size="21" font-weight="700" fill="#0f172a">Windows PC</text>
+    <text x="1030" y="270" text-anchor="middle" font-size="14" fill="#64748b">就近共享</text>
+    <rect x="915" y="315" width="230" height="82" rx="18" fill="#fff"/>
+    <text x="1030" y="350" text-anchor="middle" font-size="21" font-weight="700" fill="#0f172a">Mac</text>
+    <text x="1030" y="375" text-anchor="middle" font-size="14" fill="#64748b">AirBridge / AirDrop</text>
+  </g>
+
+  <g stroke="#64748b" stroke-width="3" fill="none" marker-end="url(#arrow)">
+    <path d="M285 186 C350 186 380 210 445 220"/>
+    <path d="M285 326 C350 326 380 290 445 280"/>
+    <path d="M755 220 C820 190 850 155 915 150"/>
+    <path d="M755 250 C820 250 850 250 915 250"/>
+    <path d="M755 280 C820 315 850 350 915 355"/>
+  </g>
+</svg>
