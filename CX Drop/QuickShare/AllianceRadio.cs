@@ -177,11 +177,12 @@ namespace CX_Drop.QuickShare
 
         internal async Task Start(bool receiving)
         {
-            var adapter = await BluetoothAdapter.GetDefaultAsync();
             if (closed) return;
-            if (adapter == null) throw new IOException("请开启蓝牙。");
             if (!receiving)
             {
+                var adapter = await BluetoothAdapter.GetDefaultAsync();
+                if (closed) return;
+                if (adapter == null) throw new IOException("请开启蓝牙。");
                 if (!adapter.IsCentralRoleSupported) throw new IOException("此设备不支持低功耗蓝牙扫描。");
                 scanner = new BluetoothLEAdvertisementWatcher { ScanningMode = BluetoothLEScanningMode.Active };
                 scanner.Received += Seen;
@@ -189,7 +190,6 @@ namespace CX_Drop.QuickShare
                 scanner.Start();
                 return;
             }
-            if (!adapter.IsPeripheralRoleSupported) throw new IOException("本机蓝牙不支持外设模式，不能作为互传联盟接收端。");
             var server = await Provider(Service);
             var status = new JsonObject { ["state"] = JsonValue.CreateNumberValue(0), ["key"] = JsonValue.CreateStringValue(PublicKey),
                 ["mac"] = JsonValue.CreateStringValue("02:00:00:00:00:00") };

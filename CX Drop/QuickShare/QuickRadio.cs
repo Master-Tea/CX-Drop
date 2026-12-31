@@ -188,9 +188,7 @@ namespace CX_Drop.QuickShare
 
         internal async Task Advertise(QuickIdentity here)
         {
-            var adapter = await BluetoothAdapter.GetDefaultAsync();
             if (closed) return;
-            if (adapter == null || !adapter.IsPeripheralRoleSupported) throw new InvalidOperationException("本机不支持蓝牙外设模式，请使用临时 Wi-Fi。");
             var result = await GattServiceProvider.CreateAsync(BleWire.Service);
             if (result.Error != BluetoothError.Success) throw new IOException("未能启动 Quick Share 蓝牙服务。");
             if (closed) return;
