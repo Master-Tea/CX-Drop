@@ -1,0 +1,51 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap mp rescap">
+  <Identity Name="MasterTea.CXDrop" Publisher="CN=MasterTea" Version="1.7.3.0" />
+  <mp:PhoneIdentity PhoneProductId="77ee6e78-bef0-415d-b56b-7b159667121e" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
+  <Properties>
+    <DisplayName>CX Drop</DisplayName>
+    <PublisherDisplayName>Master Tea</PublisherDisplayName>
+    <Logo>Assets/StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.10586.0" MaxVersionTested="10.0.19041.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="zh-CN" />
+  </Resources>
+  <Applications>
+    <Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="CX_Drop.App">
+      <uap:VisualElements DisplayName="CX Drop" Square150x150Logo="Assets/Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" Description="CX Drop" BackgroundColor="transparent">
+        <uap:DefaultTile Wide310x150Logo="Assets/Wide310x150Logo.png" Square71x71Logo="Assets/SmallTile.png" Square310x310Logo="Assets/LargeTile.png">
+        </uap:DefaultTile>
+        <uap:SplashScreen Image="Assets/SplashScreen.png" />
+      </uap:VisualElements>
+      <!-- Share Target declaration: accept shared files (StorageItems). -->
+      <Extensions>
+        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="cxdrop-web" />
+        </uap:Extension>
+        <uap:Extension Category="windows.shareTarget">
+          <uap:ShareTarget>
+            <uap:SupportedFileTypes>
+              <uap:SupportsAnyFileType />
+            </uap:SupportedFileTypes>
+            <uap:DataFormat>StorageItems</uap:DataFormat>
+          </uap:ShareTarget>
+        </uap:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <Capability Name="internetClientServer" />
+    <Capability Name="privateNetworkClientServer" />
+    <uap:Capability Name="picturesLibrary" />
+    <uap:Capability Name="documentsLibrary" />
+    <uap:Capability Name="userAccountInformation" />
+    <rescap:Capability Name="confirmAppClose" />
+    <DeviceCapability Name="proximity" />
+    <DeviceCapability Name="bluetooth" />
+    <DeviceCapability Name="wiFiControl" />
+  </Capabilities>
+</Package>

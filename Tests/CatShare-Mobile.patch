@@ -1,0 +1,32 @@
+diff --git a/app/src/main/java/moe/reimu/catshare/ShareActivity.kt b/app/src/main/java/moe/reimu/catshare/ShareActivity.kt
+--- a/app/src/main/java/moe/reimu/catshare/ShareActivity.kt
++++ b/app/src/main/java/moe/reimu/catshare/ShareActivity.kt
+@@ -245,6 +245,15 @@
+                 var brandId: Byte? = null
+                 var senderId: String? = null
+
++                // Windows 10 Mobile cannot publish the 27-byte service data.
++                // CX Drop encodes its temporary 16-bit ID in a service UUID.
++                val mobileId = record.serviceUuids?.firstOrNull {
++                    it.toString().endsWith("0000-0000-4000-8000-435844726f70")
++                }?.toString()?.take(4)
++                if (mobileId != null) {
++                    senderId = mobileId
++                    deviceName = "CX Drop ${mobileId.uppercase()}"
++                }
+                 for ((uuid, data) in record.serviceData.entries) {
+                     when (data.size) {
+                         6 -> {
+@@ -314,7 +323,11 @@
+         if (adapter != null) {
+             val scanner = adapter.bluetoothLeScanner
+             val filters = listOf(
+-                ScanFilter.Builder().setServiceUuid(ParcelUuid(BleUtils.ADV_SERVICE_UUID)).build()
++                ScanFilter.Builder().setServiceUuid(ParcelUuid(BleUtils.ADV_SERVICE_UUID)).build(),
++                ScanFilter.Builder().setServiceUuid(
++                    ParcelUuid.fromString("00000000-0000-4000-8000-435844726f70"),
++                    ParcelUuid.fromString("0000ffff-ffff-ffff-ffff-ffffffffffff")
++                ).build()
+             )
+             val settings =
+                 ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()

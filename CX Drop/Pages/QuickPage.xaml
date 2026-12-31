@@ -1,0 +1,7 @@
+<Page x:Class="CX_Drop.Pages.QuickPage"
+      xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:local="using:CX_Drop"
+      Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <local:NearbyView x:Name="Transfer"/>
+</Page>
