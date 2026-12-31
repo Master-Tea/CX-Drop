@@ -50,9 +50,11 @@ namespace CX_Drop.QuickShare
             catch (FormatException) { return null; }
             if (data.Length < 34 || data[0] != 0x23 || !BleWire.ServiceHash.SequenceEqual(data.Skip(5).Take(3)) ||
                 data[15] > 131 || data.Length != 16 + data[15]) return null;
-            var name = MdnsCodec.ReadEndpointName(data.Skip(16).ToArray());
+            var endpointInfo = data.Skip(16).Take(data[15]).ToArray();
+            var name = MdnsCodec.ReadEndpointName(endpointInfo);
             if (string.IsNullOrWhiteSpace(name)) return null;
-            return new QuickPeer { Id = Encoding.UTF8.GetString(data, 1, 4), Name = QuickIdentity.CleanName(name), ClassicAddress = mac };
+            return new QuickPeer { Id = Encoding.UTF8.GetString(data, 1, 4), Name = QuickIdentity.CleanName(name), ClassicAddress = mac,
+                Mac = MdnsCodec.EndpointDeviceType(endpointInfo) == 3 };
         }
 
         private void Inspect(DeviceInformation device)

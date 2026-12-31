@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using Windows.Networking;
@@ -95,6 +96,56 @@ namespace CX_Drop.QuickShare
                 await SendAsync(socket, MdnsCodec.BuildQuery(_serviceType), cancellationToken);
         }
 
+        // Some phone hotspots drop multicast packets. Probe the usual gateway
+        // addresses directly so a laptop service can still be discovered.
+        internal async Task QueryUnicastAsync(HostName local, CancellationToken cancellationToken)
+        {
+            if (!_started || local == null) return;
+            using (var probe = new DatagramSocket())
+            {
+                probe.MessageReceived += OnMessageReceived;
+                probe.Control.OutboundUnicastHopLimit = 255;
+                try
+                {
+                    await probe.BindServiceNameAsync(string.Empty, local.IPInformation.NetworkAdapter).AsTask(cancellationToken);
+                    var query = MdnsCodec.BuildQuery(_serviceType);
+                    foreach (var address in GatewayAddresses(local))
+                    {
+                        try { await SendAsync(probe, query, new HostName(address), cancellationToken); }
+                        catch (OperationCanceledException) { throw; }
+                        catch { }
+                    }
+                    // Keep the ephemeral port open long enough for mDNS replies.
+                    await Task.Delay(350, cancellationToken);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { }
+                finally
+                {
+                    probe.MessageReceived -= OnMessageReceived;
+                }
+            }
+        }
+
+        private static IEnumerable<string> GatewayAddresses(HostName local)
+        {
+            IPAddress ip;
+            if (!IPAddress.TryParse(local.CanonicalName, out ip) || ip.GetAddressBytes().Length != 4) yield break;
+            var bytes = ip.GetAddressBytes();
+            int prefix = local.IPInformation?.PrefixLength ?? 24;
+            if (prefix < 16 || prefix > 30) yield break;
+            var value = (uint)bytes[0] << 24 | (uint)bytes[1] << 16 | (uint)bytes[2] << 8 | bytes[3];
+            uint mask = uint.MaxValue << (32 - prefix);
+            uint network = value & mask;
+            uint last = network | ~mask;
+            var candidates = new[] { network + 1, last - 1, (value & 0xffffff00u) | 1u, (value & 0xffffff00u) | 254u };
+            foreach (var candidate in candidates.Distinct())
+            {
+                if (candidate == value || candidate <= network || candidate >= last) continue;
+                yield return new IPAddress(new[] { (byte)(candidate >> 24), (byte)(candidate >> 16), (byte)(candidate >> 8), (byte)candidate }).ToString();
+            }
+        }
+
         internal async Task AnnounceAsync(string instanceName, string hostName, string address, int port, byte[] endpointInfo, CancellationToken cancellationToken, bool goodbye = false)
         {
             if (!_started) return;
@@ -114,8 +165,13 @@ namespace CX_Drop.QuickShare
 
         private async Task SendAsync(DatagramSocket socket, byte[] payload, CancellationToken cancellationToken)
         {
+            await SendAsync(socket, payload, _multicastAddress, cancellationToken);
+        }
+
+        private async Task SendAsync(DatagramSocket socket, byte[] payload, HostName destination, CancellationToken cancellationToken)
+        {
             cancellationToken.ThrowIfCancellationRequested();
-            var output = await socket.GetOutputStreamAsync(_multicastAddress, "5353").AsTask(cancellationToken);
+            var output = await socket.GetOutputStreamAsync(destination, "5353").AsTask(cancellationToken);
             var writer = new DataWriter(output);
             writer.WriteBytes(payload);
             await writer.StoreAsync().AsTask(cancellationToken);

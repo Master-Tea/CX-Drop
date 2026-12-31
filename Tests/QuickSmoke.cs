@@ -65,6 +65,11 @@ internal static partial class NearbySmoke
         var announce = MdnsCodec.BuildAnnouncement(service, here.Instance, "cx.local.", "192.168.45.1", 33456, here.Info);
         var parsed = MdnsCodec.Parse(announce, service).Single();
         Check(QuickIdentity.InstanceId(parsed.InstanceName) == here.Id && parsed.DisplayName == here.Name && parsed.Port == 33456, "Quick Share DNS-SD");
+        var macInfo = F.BuildEndpointInfo("MacBook-Air", 3);
+        var macAnnounce = MdnsCodec.BuildAnnouncement(service, "IwABAgMErJ9eAAAA", "mac.local.", "192.168.45.2", 33457, macInfo);
+        var macRecord = MdnsCodec.Parse(macAnnounce, service).Single();
+        var macPeer = new QuickPeer { Name = macRecord.DisplayName, Address = macRecord.Address, Mac = MdnsCodec.EndpointDeviceType(macRecord.EndpointInfo) == 3 };
+        Check(macPeer.Mac && macPeer.Route.StartsWith("Mac · AirBridge / Quick Share", StringComparison.Ordinal), "Mac Quick Share device type");
         bool denied = false;
         try { F.RequireControl(F.BuildFileChunk(42, 1, 0, new byte[] { 1 }, true)); } catch (InvalidDataException) { denied = true; }
         Check(denied, "Bluetooth file route was allowed");

@@ -4,7 +4,7 @@
 
 进入「☰ → 快速分享」，右上角只有两个选项：
 
-- **安卓/Windows PC/Mac 设备**（默认）：发送时同时查找 Android Quick Share、互传联盟、Windows 就近共享和局域网 AirDrop（实验性），列表中标明协议。当前网络可达的设备排在蓝牙设备前。同名、不同协议的条目分别显示。接收页支持 Android，先收到有效连接的协议接管本次会话。某个协议不可用时，其他协议仍可工作。
+- **安卓/Windows PC/Mac 设备**（默认）：发送时同时查找 Android Quick Share、互传联盟、Windows 就近共享和局域网 AirDrop（实验性），列表中标明协议。AirBridge 的 Mac 会根据 Quick Share 的 Laptop 设备类型单独标记为 `Mac · AirBridge / Quick Share`，避免显示成手机；发送页提供「Mac 安装指引」。当前网络可达的设备排在蓝牙设备前。同名、不同协议的条目分别显示。接收页支持 Android 和 Mac Quick Share，先收到有效连接的协议接管本次会话。某个协议不可用时，其他协议仍可工作。
 - **其他设备**：在页面内选择「CX Drop 直连」（默认）、「浏览器直连」或「局域网直连」。直连时让对方在 CX Drop 开始接收；浏览器直连可让对方扫码；局域网直连可选择同网设备。详情见 [NEARBY.md](NEARBY.md)。
 
 手动指定：在 **☰ → 设置 → 快速分享 → Android 设备** 选「自动选择」「仅 Quick Share」或「仅互传联盟」，点「保存设置」。选「仅 Quick Share」时还可指定网络。主页面和系统分享窗口均使用保存的设置。这些选项只控制安卓协议，发送时仍会查找 Windows 电脑和 Mac。
@@ -82,8 +82,8 @@
 在 **☰ → 快速分享** 使用默认的 **安卓/Windows PC/Mac 设备**。如需限定安卓协议，在设置中选「仅互传联盟」。打开两边的蓝牙和 Wi-Fi，保持应用在前台。此方式使用 BLE 发现、GATT 加密交换临时 Wi-Fi 参数、Wi-Fi Direct 和 WSS/HTTPS 传文件，连接时可能离开原来的 Wi-Fi。没有四位安全码，请只在确定对方身份时确认。
 
 - **发到 Android**：对方开启系统互传或 CatShare 接收。选照片或文件，点「查找设备」，核对名称后发送，对方尽快点接收。也可在系统照片或文件管理器中选「分享 → CX Drop → 传输至安卓/Windows PC/Mac 设备」。需要 Windows 10 1703 起的 BLE 中心角色和 Wi-Fi Direct 组主。只向提供加密公钥的接收方发送网络参数。若 Windows 尚未分配组主地址或无法读取组接口 MAC，使用 CatShare 的占位 MAC；要求真实 MAC 的机型可能连接失败。
-- **从 Android 收**：点「接收 → 开始接收」，在 Android 分享菜单中选择互传和接收页显示的名称。Windows 10 Mobile 上的 CatShare 扫描补丁只显示 `CX Drop XXXX`，请核对接收页提示中的四位编号。在 CX Drop 尽快确认加入临时网络，再核对发送方、首个文件名、总数和大小后接收。CatShare 建连只等待约 10 秒。按设置的单文件限额接收，每批最多 100 个文件，暂存 ZIP 和解压后的文件都需要空间；成功后在临时文件夹查看，重名自动另存。
-- **接收端限制**：需要 BLE 外设角色。Windows 10 1903 起使用系统 GATT 服务数据广播，是否能完整发布取决于驱动和广播空间。Windows 10 Mobile 没有该广播接口，原版 Android 互传无法按标准广播发现它。支持 GATT 外设的 1703/1709 设备可用 [CatShare 扫描补丁](Tests/CatShare-Mobile.patch)：在下方指定的 CatShare 源码根目录执行 `git apply <补丁绝对路径>` 后自行编译安装 Android 版。补丁只增加对 CX Drop 临时服务 UUID 的识别。只有 BLE 中心角色的设备只能发送。
+- **从 Android 收**：点「接收 → 开始接收」。桌面 Windows 可由 Android 系统 Quick Share 搜索；Windows 10 Mobile 由于缺少标准 BLE 服务数据广播，OnePlus、vivo 等手机的系统互传无法发现它，需使用带补丁的 CatShare。补丁客户端只显示 `CX Drop XXXX`，请核对接收页提示中的四位编号；在 CX Drop 尽快确认加入临时网络，再核对发送方、首个文件名、总数和大小后接收。CatShare 建连只等待约 10 秒。按设置的单文件限额接收，每批最多 100 个文件，暂存 ZIP 和解压后的文件都需要空间；成功后在临时文件夹查看，重名自动另存。
+- **接收端限制**：需要 BLE 外设角色。Windows 10 1903 起使用系统 GATT 服务数据广播，是否能完整发布取决于驱动和广播空间。Windows 10 Mobile 没有该广播接口，原版 Android 系统互传（包括 OnePlus/vivo）无法按标准广播发现它。支持 GATT 外设的 1703/1709 设备可用 [CatShare 扫描补丁](Tests/CatShare-Mobile.patch)：在下方指定的 CatShare 源码根目录执行 `git apply <补丁绝对路径>` 后自行编译安装 Android 版。补丁只增加对 CX Drop 临时服务 UUID 的识别。只有 BLE 中心角色的设备只能发送。
 - **发现后未能传输**：请记录提示中的阶段和错误码。「交换互传蓝牙参数」失败时，请让对方重新开启互传并保持接收页打开。「等待对方加入 Wi-Fi 直连」失败时，检查双方 Wi-Fi，关闭本机移动热点。若停在「等待对方连接互传服务」，请记录接收方是否已加入临时网络。请勿提供临时密码或私人文件名。
 - **验证范围**：加密邀请从 259 字节缩至 243 字节（五位端口），可在 ATT MTU 为 247 时一次写入。更小的 MTU 仍取决于对方能否处理长写入。回环测试覆盖 TCP 先于直连地址通知到达、双方地址核对、WSS 协商、HTTPS ZIP 收发、PNG 照片、多文件、空文件、重名、拒收、路径和大小校验。仍需实机验证蓝牙广播、Android 发现、组网、移动版补丁和各品牌系统互传的兼容性。
 
@@ -91,7 +91,7 @@
 
 ## 从 Android 接收
 
-在 Windows 10 Mobile 打开 **☰ → 快速分享 → 接收 → 开始接收**。在 Android 上用系统的「分享 → 快速分享」选择接收页显示的名称。不用安装 Android 应用。两端都要保持在前台。
+在 Windows 10 Mobile 打开 **☰ → 快速分享 → 接收 → 开始接收**。Android 系统 Quick Share 不能发现 Windows 10 Mobile；需要带 CX Drop 扫描补丁的 CatShare 才能接收。两端都要保持在前台。
 
 本版已在 Windows 上测试文件导入、回环互传和模拟发件端，并静态检查页面入口、Android 页脚及事件绑定。系统分享窗口、页面显示、滚动流畅度及无线互传尚需在真机复测。
 

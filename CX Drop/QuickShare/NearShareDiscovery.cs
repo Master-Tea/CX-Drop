@@ -58,7 +58,7 @@ namespace CX_Drop.QuickShare
         internal static QuickPeer Manual(string address)
         {
             var hosts = LanHosts();
-            var host = hosts.FirstOrDefault(h => IsLanPeer(h.CanonicalName, h.IPInformation.PrefixLength ?? 0, address));
+            var host = hosts.FirstOrDefault(h => IsLanPeer(h.CanonicalName, NearbyNetwork.PrefixLength(h), address));
             if (host == null || hosts.Any(h => h.CanonicalName == address))
                 throw new IOException("请输入同一局域网内另一台电脑的 IPv4 地址，不能使用本机、隧道或广播地址。");
             return new QuickPeer { Windows = true, Address = address, LocalAddress = host.CanonicalName, Port = 5040, Id = "tcp:" + address };
@@ -117,7 +117,7 @@ namespace CX_Drop.QuickShare
                 string address = args.RemoteAddress.CanonicalName;
                 HostName local;
                 lock (sockets) if (closed || !sockets.TryGetValue(sender, out local)) return;
-                if (args.RemotePort != "5050" || !IsLanPeer(local.CanonicalName, local.IPInformation.PrefixLength ?? 0, address)) return;
+                if (args.RemotePort != "5050" || !IsLanPeer(local.CanonicalName, NearbyNetwork.PrefixLength(local), address)) return;
                 using (var reader = args.GetDataReader())
                 {
                     if (reader.UnconsumedBufferLength > 2048) return;
@@ -190,7 +190,7 @@ namespace CX_Drop.QuickShare
             {
                 socket.MessageReceived += Received;
                 await socket.BindServiceNameAsync(port, local.IPInformation.NetworkAdapter).AsTask(token);
-                string subnet = Broadcast(local.CanonicalName, local.IPInformation.PrefixLength ?? 0);
+                string subnet = Broadcast(local.CanonicalName, NearbyNetwork.PrefixLength(local));
                 var query = PresenceQuery().AsBuffer();
                 bool directed = true;
                 bool previousFailed = false;
@@ -266,7 +266,7 @@ namespace CX_Drop.QuickShare
                 else
                 {
                     var host = LanHosts().FirstOrDefault(h => h.CanonicalName == peer.LocalAddress &&
-                        IsLanPeer(h.CanonicalName, h.IPInformation.PrefixLength ?? 0, peer.Address));
+                        IsLanPeer(h.CanonicalName, NearbyNetwork.PrefixLength(h), peer.Address));
                     if (host == null) throw new IOException("网络已变化，请重新查找电脑。");
                     socket.Control.NoDelay = true;
                     if (retry) await socket.ConnectAsync(new HostName(peer.Address), "5040").AsTask(token);

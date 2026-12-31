@@ -171,12 +171,15 @@
                             <Grid x:Name="PlatformRoutes" Visibility="Collapsed" Margin="0,8,0,0" Padding="0,8,0,0"
                                   BorderThickness="0,1,0,0" BorderBrush="{ThemeResource SystemControlBackgroundBaseLowBrush}">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                 <TextBlock Text="安卓" Style="{StaticResource PlatformName}"/>
                                 <TextBlock x:Name="AndroidRoute" Grid.Column="1" Style="{StaticResource PlatformHint}"/>
                                 <TextBlock Grid.Row="1" Text="Windows" Style="{StaticResource PlatformName}"/>
                                 <TextBlock x:Name="WindowsRoute" Grid.Row="1" Grid.Column="1" Style="{StaticResource PlatformHint}"/>
+                                <TextBlock Grid.Row="2" Text="Mac" Style="{StaticResource PlatformName}"/>
+                                <TextBlock x:Name="MacRoute" Grid.Row="2" Grid.Column="1" Style="{StaticResource PlatformHint}"/>
                             </Grid>
+                            <Button x:Name="MacGuideButton" Content="Mac 安装指引" Click="MacGuide_Click" Style="{StaticResource Action}" Margin="0,8,0,0" Visibility="Collapsed"/>
                             <TextBlock x:Name="RouteHint" Style="{StaticResource Hint}" FontSize="14" Margin="0,16,0,4"/>
                             <StackPanel x:Name="PeerPanel" Visibility="Collapsed">
                                 <ListView x:Name="DirectTargets" SelectionMode="None" IsItemClickEnabled="True" ItemClick="DirectTarget_Click" MaxHeight="250" AutomationProperties.Name="选择 CX Drop 设备"/>

@@ -50,7 +50,7 @@ namespace CX_Drop.QuickShare
         internal async Task Exchange(QuickPeer target, CancellationToken token, Action<AirDropHttp> action)
         {
             var host = MdnsMulticastService.GetLanHosts().FirstOrDefault(h => h.CanonicalName == target.LocalAddress &&
-                NearbyNetwork.IsNeighbor(h.CanonicalName, h.IPInformation.PrefixLength ?? 0, target.Address));
+                NearbyNetwork.IsNeighbor(h.CanonicalName, NearbyNetwork.PrefixLength(h), target.Address));
             if (host == null) throw new IOException("网络已变化，请重新查找接收设备。");
             using (var socket = new StreamSocket())
             using (token.CloseOnCancel(socket))

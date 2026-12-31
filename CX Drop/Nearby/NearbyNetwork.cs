@@ -31,6 +31,8 @@ namespace CX_Drop.Nearby
         public event Action<NearbyPeer> Found;
         public event Action<StreamSocket> Incoming;
 
+        internal static int PrefixLength(HostName host) => host?.IPInformation?.PrefixLength ?? 24;
+
         public NearbyNetwork(CoreDispatcher dispatcher, string displayName)
         {
             _dispatcher = dispatcher;
@@ -44,7 +46,7 @@ namespace CX_Drop.Nearby
                 .ThenByDescending(h => h.IPInformation.NetworkAdapter.NetworkAdapterId == primary)
                 .FirstOrDefault();
             if (_address == null) throw new InvalidOperationException("请连接 Wi-Fi 或有线局域网后重试。");
-            _prefix = _address.IPInformation.PrefixLength ?? 24;
+            _prefix = PrefixLength(_address);
             var version = AnalyticsInfo.VersionInfo;
             ulong number;
             bool desktop = version.DeviceFamily == "Windows.Desktop";

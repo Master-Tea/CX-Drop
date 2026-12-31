@@ -178,6 +178,67 @@ namespace CX_Drop
             if (_showWindowsManual) Scroller.ChangeView(null, Scroller.ScrollableHeight, null, true);
         }
 
+        private async void MacGuide_Click(object sender, RoutedEventArgs args)
+        {
+            var steps = new StackPanel();
+            steps.Children.Add(new TextBlock
+            {
+                Text = "Mac 需要安装 AirBridge，安装后才会出现在 CX Drop 的 Mac 列表中。",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+            steps.Children.Add(new TextBlock
+            {
+                Text = "1. 在 Mac 打开“终端”，粘贴下面的安装命令：",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+            steps.Children.Add(new TextBox
+            {
+                Text = "curl -fsSL https://raw.githubusercontent.com/sunkaramahesh09/airbridge/main/install.sh | bash",
+                IsReadOnly = true,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextPredictionEnabled = false,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+            steps.Children.Add(new TextBlock
+            {
+                Text = "2. 安装完成后打开“访达 → 隔空投送”，临时允许“所有人”发现；保持 Mac 的 Wi-Fi 和蓝牙开启，并允许本地网络访问。",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+            steps.Children.Add(new TextBlock
+            {
+                Text = "3. 让 Mac 和 WP 连接同一可信 Wi-Fi，在 CX Drop 点“查找设备”。识别到的条目会标记为“Mac · AirBridge / Quick Share”。",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+            steps.Children.Add(new TextBlock
+            {
+                Text = "如果仍然找不到 Mac，请保持访达的隔空投送窗口打开，检查访客网络隔离和 VPN；也可以在终端运行 airbridge doctor 查看状态。",
+                TextWrapping = TextWrapping.Wrap
+            });
+
+            var dialog = new ContentDialog
+            {
+                Title = "Mac 安装指引",
+                Content = new ScrollViewer
+                {
+                    Content = steps,
+                    MaxHeight = 420,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                },
+                PrimaryButtonText = "完成",
+                SecondaryButtonText = "打开项目页面",
+                DefaultButton = ContentDialogButton.Primary
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Secondary)
+            {
+                try { await Launcher.LaunchUriAsync(new Uri("https://github.com/sunkaramahesh09/airbridge")); }
+                catch { StatusText.Text = "无法打开 AirBridge 项目页面，请手动访问 GitHub。"; }
+            }
+        }
+
         private void QuickTarget_Click(object sender, ItemClickEventArgs args)
         {
             var peer = args.ClickedItem as QuickPeer;
@@ -189,7 +250,7 @@ namespace CX_Drop
         private async void QuickTransfer(QuickDiscovery current, QuickPeer target, IFrameChannel connection, WifiOffer wifi = null)
         {
             if (_quick?.Owns(current) != true || _operation != null) { TransferCleanup.Try(() => connection?.Dispose()); return; }
-            using (var operation = new CancellationTokenSource(TimeSpan.FromSeconds(25)))
+            using (var operation = new CancellationTokenSource(TimeSpan.FromSeconds(35)))
             {
                 _operation = operation;
                 SetBusy(true);
@@ -227,6 +288,13 @@ namespace CX_Drop
                     if (wifi != null || target?.Alliance == true)
                     {
                         alliance = new AllianceSession(current.Local, operation, ProgressFor(operation, receiving ? "Wi-Fi 接收中" : "Wi-Fi 发送中"));
+                        alliance.StageChanged = text =>
+                        {
+                            var ignored = _viewDispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
+                            {
+                                if (_operation == operation && _decision == null) StatusText.Text = text + "…";
+                            });
+                        };
                         if (receiving)
                         {
                             operation.CancelAfter(65000);
@@ -250,12 +318,17 @@ namespace CX_Drop
                             if (!await AskAsync(operation, "互传联盟 · 确认发送", $"发往 {target.Name}  ·  {DataSize(list.Total)}",
                                 string.Join("\n", list.Names), "将创建临时 Wi-Fi。请确认接收设备，互传联盟不显示安全码。", false, null, "发送")) return;
                             operation.CancelAfter(65000);
+                            alliance.Stage = "启动 Wi-Fi Direct 组主";
                             bool confirmed = await Task.Run(() => current.SendAlliance(target, alliance));
                             if (_operation == operation) ShowQuickSent(selected.Count, confirmed);
                         }
                         return;
                     }
-                    if (!receiving) connection = await current.Connect(target, operation.Token);
+                    if (!receiving)
+                    {
+                        if (target.BleAddress != 0) StatusText.Text = "建立 Quick Share 蓝牙握手…";
+                        connection = await current.Connect(target, operation.Token);
+                    }
                     operation.Token.ThrowIfCancellationRequested();
                     session = current.Session(connection, operation, (name, code, network) =>
                         AskAsync(operation, network == null ? "创建临时 Wi-Fi？" : "加入临时 Wi-Fi？", name,

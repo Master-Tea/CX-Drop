@@ -28,7 +28,7 @@ namespace CX_Drop.QuickShare
 
         internal static NearbyOffer CheckList(IList<QuickShareFileMetadata> items, long limit)
         {
-            if (items.Count < 1) throw new InvalidDataException("没有可接收的文件。请在 Android 的相册或文件管理器中选择文件。");
+            if (items.Count < 1) throw new InvalidDataException("没有可接收的文件。请在 Android 的相册、文件管理器或 Mac 的 AirBridge 中选择文件。");
             if (items.Count > NearbyProtocol.MaxFiles) throw new InvalidDataException("一次最多传输 100 个文件。");
             var ids = new HashSet<long>();
             long sum = 0;

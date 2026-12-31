@@ -228,6 +228,14 @@ namespace CX_Drop.QuickShare
             return Encoding.UTF8.GetString(endpointInfo, 18, length);
         }
 
+        // EndpointInfo stores the device type in bits 1-3 of its first byte:
+        // 1 phone, 2 tablet, 3 laptop/desktop. AirBridge uses the laptop value
+        // when it publishes a Mac as a Quick Share receiver.
+        internal static int EndpointDeviceType(byte[] endpointInfo)
+        {
+            return endpointInfo == null || endpointInfo.Length < 18 ? 0 : (endpointInfo[0] >> 1) & 7;
+        }
+
         private static byte[] BuildNameRdata(string name)
         {
             var stream = new MemoryStream(); WriteName(stream, name); return stream.ToArray();

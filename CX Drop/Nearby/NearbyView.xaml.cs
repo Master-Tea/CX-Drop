@@ -354,7 +354,7 @@ namespace CX_Drop
             Directions.Visibility = Show(ready);
             ModeTitle.Text = quick ? "附近设备" : "其他设备";
             AndroidFootnote.Visibility = Show(quick && Receiving);
-            AndroidFootnote.Text = "Quick Share · 互传联盟";
+            AndroidFootnote.Text = "Quick Share · 互传联盟 · Mac AirBridge";
             ConnectionMode.Visibility = Show(_otherDevices && ready);
             LanPanel.Visibility = Show(lan);
             LanSend.Visibility = Show(!Receiving);
@@ -387,12 +387,14 @@ namespace CX_Drop
             SendTitle.Text = selected ? $"已选择 {_selected.Count} 个文件" : quick ? "发送到附近设备" : browser ? "通过浏览器分享" : "发送到 CX Drop";
             SelectionText.Text = selected ? "" : quick ? "选择文件后，点“查找设备”选择接收方。" :
                 browser ? "只有选中的文件会出现在对方的传输页。" : lan ? "选择文件，再从附近的设备中选择接收方。" : "让对方在 CX Drop 中点“开始接收”。";
-            ReceiveTitle.Text = quick ? "从 Android 接收" : browser ? "通过浏览器接收" : lan ? "在局域网内接收" : "从 CX Drop 接收";
-            ReceiveHint.Text = quick ? $"点“开始接收”，再从 Android 分享菜单选择 {_android.Label}。" :
+            ReceiveTitle.Text = quick ? "从 Android 或 Mac 接收" : browser ? "通过浏览器接收" : lan ? "在局域网内接收" : "从 CX Drop 接收";
+            ReceiveHint.Text = quick ? $"点“开始接收”，再从 Android 分享菜单或 Mac 的 AirBridge 选择 {_android.Label}。" :
                 browser ? "创建传输页后，让对方在浏览器中上传文件。" : lan ? "保持此页打开，等待对方选择本机。" : "打开 Wi-Fi，再让对方在“发送”页选择本机。";
             PlatformRoutes.Visibility = Show(ready && quick && !Receiving);
+            MacGuideButton.Visibility = Show(ready && quick && !Receiving);
             AndroidRoute.Text = selected ? _android.Route : $"开启 {_android.Label}。";
             WindowsRoute.Text = selected ? "就近共享 · 同一专用网络或蓝牙" : "将“就近共享”设为“附近的所有人”。";
+            MacRoute.Text = selected ? "AirBridge · 局域网 Quick Share" : "安装 AirBridge 后在此显示。";
             RouteHint.Visibility = Show(ready && (lan || (quick && Receiving)));
             NearShareSettingsButton.Visibility = Show(ready && quick && _canOpenNearShareSettings);
             RouteHint.Text = lan ? "局域网传输未加密，建议仅在可信网络使用。" : _android.Route;

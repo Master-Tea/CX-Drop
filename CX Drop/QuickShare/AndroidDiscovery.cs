@@ -144,7 +144,7 @@ namespace CX_Drop.QuickShare
         // and the short IDs advertised by different protocols are not unique.
         internal static void Observe(IList<QuickPeer> peers, QuickPeer peer)
         {
-            var old = peers.FirstOrDefault(p => (p.AirDrop != null) == (peer.AirDrop != null) && p.Windows == peer.Windows && p.Alliance == peer.Alliance && p.Id == peer.Id && p.Name == peer.Name &&
+            var old = peers.FirstOrDefault(p => (p.AirDrop != null) == (peer.AirDrop != null) && p.Windows == peer.Windows && p.Mac == peer.Mac && p.Alliance == peer.Alliance && p.Id == peer.Id && p.Name == peer.Name &&
                 (!peer.Alliance || p.BleAddress == peer.BleAddress));
             if (old != null)
             {

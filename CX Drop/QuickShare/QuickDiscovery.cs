@@ -106,7 +106,7 @@ namespace CX_Drop.QuickShare
             await alliance.Start(receiver);
             if (closed || busy) return;
             Notice(receiver ? (AllianceRadio.SupportsServiceData ?
-                "正在等待接收…" : "接收需要带 CX Drop 补丁的 CatShare。") : "正在查找设备…");
+                "正在等待接收…" : "Windows 10 Mobile 缺少标准 BLE 服务数据广播，OnePlus、vivo 等系统互传无法发现此设备；接收需使用带 CX Drop 扫描补丁的 CatShare。") : "正在查找设备…");
         }
 
         internal Task<bool> SendAlliance(QuickPeer target, AllianceSession session)
@@ -120,7 +120,8 @@ namespace CX_Drop.QuickShare
                 Task invite = null;
                 await dispatcher.RunAsync(CoreDispatcherPriority.Normal, () =>
                 {
-                    if (!closed && !token.IsCancellationRequested) invite = alliance.Invite(target, offer, mac, token);
+                    if (!closed && !token.IsCancellationRequested)
+                        invite = alliance.Invite(target, offer, mac, token, text => session.Stage = text);
                 });
                 if (invite == null) throw new OperationCanceledException();
                 await invite;
@@ -159,6 +160,7 @@ namespace CX_Drop.QuickShare
             var hosts = MdnsMulticastService.GetLanHosts();
             var host = hosts.FirstOrDefault(h => h.IPInformation.NetworkAdapter.IanaInterfaceType == 71);
             if (host == null) host = hosts.FirstOrDefault(h => h.IPInformation.NetworkAdapter.IanaInterfaceType == 6);
+            if (host == null) host = hosts.FirstOrDefault();
             if (!receiver && mode == 0)
             {
                 beacon = new QuickShareBleBeacon();
@@ -218,7 +220,7 @@ namespace CX_Drop.QuickShare
         private bool AcceptAddress(string ip)
         {
             if (onlyGuest != null) return ip == onlyGuest;
-            return localHost != null && NearbyNetwork.IsNeighbor(localHost.CanonicalName, localHost.IPInformation.PrefixLength ?? 0, ip);
+            return localHost != null && NearbyNetwork.IsNeighbor(localHost.CanonicalName, NearbyNetwork.PrefixLength(localHost), ip);
         }
 
         private async Task StartWifi(string address, CancellationToken token)
@@ -269,7 +271,11 @@ namespace CX_Drop.QuickShare
                 try
                 {
                     if (isReceiver) await service.AnnounceAsync(Local.Instance, hostname, localHost.CanonicalName, port, Local.Info, token);
-                    else await service.QueryAsync(token);
+                    else
+                    {
+                        await service.QueryAsync(token);
+                        await service.QueryUnicastAsync(localHost, token);
+                    }
                 }
                 catch { if (closed || busy) return; }
                 try { await Task.Delay(attempts++ < 2 ? 1300 : 4200, token); } catch (OperationCanceledException) { return; }
@@ -284,7 +290,8 @@ namespace CX_Drop.QuickShare
                 string id = QuickIdentity.InstanceId(r.InstanceName);
                 if (id == null || id == Local.Id || r.Port <= 0 || r.Port > 65535 || string.IsNullOrWhiteSpace(r.DisplayName) ||
                     !AcceptAddress(r.Address)) continue;
-                var peer = new QuickPeer { Name = QuickIdentity.CleanName(r.DisplayName), Address = r.Address, Port = r.Port, Id = id };
+                bool mac = MdnsCodec.EndpointDeviceType(r.EndpointInfo) == 3;
+                var peer = new QuickPeer { Name = QuickIdentity.CleanName(r.DisplayName), Address = r.Address, Port = r.Port, Id = id, Mac = mac };
                 Post(() => Found?.Invoke(peer));
             }
         }
@@ -529,15 +536,15 @@ namespace CX_Drop.QuickShare
                 token.ThrowIfCancellationRequested();
                 var host = NetworkInformation.GetHostNames().FirstOrDefault(h => h.Type == HostNameType.Ipv4 &&
                     h.IPInformation?.NetworkAdapter?.NetworkAdapterId == adapter.NetworkAdapter.NetworkAdapterId &&
-                    (findGateway ? h.CanonicalName.StartsWith("192.168.", StringComparison.Ordinal) :
-                        NearbyNetwork.IsNeighbor(h.CanonicalName, h.IPInformation.PrefixLength ?? 0, offer.Gateway)));
+                        (findGateway ? h.CanonicalName.StartsWith("192.168.", StringComparison.Ordinal) :
+                        NearbyNetwork.IsNeighbor(h.CanonicalName, NearbyNetwork.PrefixLength(h), offer.Gateway)));
                 if (host != null)
                 {
                     if (findGateway)
                     {
                         var address = host.CanonicalName;
                         offer.Gateway = address.Substring(0, address.LastIndexOf('.') + 1) + "1";
-                        if (!NearbyNetwork.IsNeighbor(address, host.IPInformation.PrefixLength ?? 0, offer.Gateway))
+                        if (!NearbyNetwork.IsNeighbor(address, NearbyNetwork.PrefixLength(host), offer.Gateway))
                             throw new IOException("无法确定互传网络的组主地址。");
                     }
                     return host;

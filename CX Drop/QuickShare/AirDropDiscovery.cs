@@ -60,6 +60,7 @@ namespace CX_Drop.QuickShare
             {
                 host = MdnsMulticastService.GetLanHosts().FirstOrDefault(h => h.IPInformation.NetworkAdapter.IanaInterfaceType == 71 ||
                     h.IPInformation.NetworkAdapter.IanaInterfaceType == 6);
+                if (host == null) host = MdnsMulticastService.GetLanHosts().FirstOrDefault();
                 if (host == null) throw new IOException();
                 await browser.StartAsync(host, token);
                 token.ThrowIfCancellationRequested();
@@ -83,7 +84,7 @@ namespace CX_Drop.QuickShare
             foreach (var record in records)
             {
                 var address = record.Address;
-                if (token.IsCancellationRequested || !NearbyNetwork.IsNeighbor(host.CanonicalName, host.IPInformation.PrefixLength ?? 0, address)) continue;
+                if (token.IsCancellationRequested || !NearbyNetwork.IsNeighbor(host.CanonicalName, NearbyNetwork.PrefixLength(host), address)) continue;
                 lock (attempts)
                 {
                     if (attempts.TryGetValue(address, out var last) ? (DateTime.UtcNow - last).TotalSeconds < 14 : attempts.Count >= 40) continue;

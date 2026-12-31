@@ -14,12 +14,13 @@ namespace CX_Drop.QuickShare
     {
         public string Name { get; internal set; }
         internal bool ViaBluetooth => BleAddress != 0 || ClassicAddress != 0;
-        internal bool Alliance, Windows;
+        internal bool Alliance, Windows, Mac;
         internal AirDropEndpoint AirDrop;
         internal string LocalAddress;
-        public string Glyph => Windows || AirDrop != null ? "\uE7F8" : "\uE8EA";
+        public string Glyph => Windows || Mac || AirDrop != null ? "\uE7F8" : "\uE8EA";
         public string Route => AirDrop != null ? "AirDrop（实验性） · " + Address :
             Windows ? "Windows 就近共享 · " + (ViaBluetooth ? "蓝牙尾号 " + (ClassicAddress & 0xffff).ToString("X4") : Address) :
+            Mac ? "Mac · AirBridge / Quick Share · " + (string.IsNullOrEmpty(Address) ? "当前网络" : Address) :
             Alliance ? "互传联盟 · Wi-Fi 直连" : !ViaBluetooth ? "Quick Share · 当前网络" : "Quick Share · 蓝牙握手 → Wi-Fi";
         internal string Id, Address;
         internal int Port;
@@ -80,13 +81,14 @@ namespace CX_Drop.QuickShare
                 (!fast && !ServiceHash.SequenceEqual(data.Skip(start + 1).Take(3)))) return null;
             int size = data[id + 4], end = id + 5 + size;
             if (size < 18 || end > start + length) return null;
-            var name = MdnsCodec.ReadEndpointName(data.Skip(id + 5).Take(size).ToArray());
+            var endpointInfo = data.Skip(id + 5).Take(size).ToArray();
+            var name = MdnsCodec.ReadEndpointName(endpointInfo);
             if (string.IsNullOrWhiteSpace(name)) return null;
             ulong mac = 0;
             if (!fast && end + 6 <= start + length)
                 for (int i = end; i < end + 6; i++) mac = mac * 256 + data[i];
             return new QuickPeer { Name = QuickIdentity.CleanName(name), Id = Encoding.UTF8.GetString(data, id, 4),
-                ClassicAddress = mac, BleAddress = address };
+                ClassicAddress = mac, BleAddress = address, Mac = MdnsCodec.EndpointDeviceType(endpointInfo) == 3 };
         }
     }
 
