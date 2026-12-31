@@ -319,8 +319,16 @@ namespace CX_Drop.QuickShare
             if (peer.RandomAddress.HasValue)
             {
                 var type = peer.RandomAddress.Value ? BluetoothAddressType.Random : BluetoothAddressType.Public;
-                var device = await BluetoothLEDevice.FromBluetoothAddressAsync(peer.BleAddress, type).AsTask(token);
-                if (device != null) return device;
+                try
+                {
+                    var device = await BluetoothLEDevice.FromBluetoothAddressAsync(peer.BleAddress, type).AsTask(token);
+                    if (device != null) return device;
+                }
+                catch (Exception) when (!token.IsCancellationRequested)
+                {
+                    // Some Mobile builds expose the address-type property but do
+                    // not implement the typed open overload consistently.
+                }
             }
             return await BluetoothLEDevice.FromBluetoothAddressAsync(peer.BleAddress).AsTask(token);
         }
@@ -341,11 +349,28 @@ namespace CX_Drop.QuickShare
             }
         }
 
-        internal async Task Invite(QuickPeer peer, WifiOffer offer, string mac, CancellationToken token)
+        internal async Task Invite(QuickPeer peer, WifiOffer offer, string mac, CancellationToken token,
+            Action<string> stage = null)
         {
+            using (var wait = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                wait.CancelAfter(TimeSpan.FromSeconds(20));
+                try { await InviteCore(peer, offer, mac, wait.Token, stage); }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    throw new IOException("连接互传蓝牙服务超时。请让对方保持接收页面打开，再重新查找设备。");
+                }
+            }
+        }
+
+        private async Task InviteCore(QuickPeer peer, WifiOffer offer, string mac, CancellationToken token,
+            Action<string> stage)
+        {
+            stage?.Invoke("连接 Android 蓝牙设备");
             using (var device = await Open(peer, token))
             {
                 if (device == null) throw new IOException("无法连接对方的蓝牙设备。");
+                stage?.Invoke("查找互传 GATT 服务");
                 var result = await device.GetGattServicesForUuidAsync(Service, BluetoothCacheMode.Uncached).AsTask(token);
                 try
                 {
@@ -358,11 +383,13 @@ namespace CX_Drop.QuickShare
                         var status = all.Characteristics.FirstOrDefault(c => c.Uuid == Status);
                         var invite = all.Characteristics.FirstOrDefault(c => c.Uuid == Setup);
                         if (status == null || invite == null) continue;
+                        stage?.Invoke("读取设备加密状态");
                         var bytes = Encode(offer, mac, await ReadKey(status, token));
                         var properties = invite.CharacteristicProperties;
                         var option = (properties & GattCharacteristicProperties.Write) != 0 ? GattWriteOption.WriteWithResponse : GattWriteOption.WriteWithoutResponse;
                         if (option == GattWriteOption.WriteWithoutResponse && (properties & GattCharacteristicProperties.WriteWithoutResponse) == 0)
                             throw new IOException("对方未开放互传蓝牙写入。");
+                        stage?.Invoke("发送 Wi-Fi 直连参数");
                         var written = await invite.WriteValueAsync(bytes.AsBuffer(), option).AsTask(token);
                         if (written != GattCommunicationStatus.Success)
                             throw new IOException($"对方未能接收 Wi-Fi 直连参数（{written}，{bytes.Length} 字节）。");

@@ -36,6 +36,10 @@ internal static partial class NearbySmoke
         var mobile = new QuickIdentity(true, longName);
         Check(BleWire.Parse(BleWire.Announcement(mobile), 10).Name == longName && MdnsCodec.ReadEndpointName(mobile.Info) == longName,
             "Quick Share endpoint name");
+        var randomQuickPeer = QuickRadio.ParseAdvertisement(BleWire.Announcement(mobile), 0x1234, true);
+        Check(randomQuickPeer != null && randomQuickPeer.RandomAddress == true &&
+            QuickRadio.AddressType(randomQuickPeer.RandomAddress) == Windows.Devices.Bluetooth.BluetoothAddressType.Random &&
+            QuickRadio.AddressType(null) == null, "Quick Share random BLE address type");
         foreach (var example in new[] { new[] { longName, new string('茶', 5) }, new[] { "123456789012😀Z", "123456789012😀" }, new[] { "1234567890123😀Z", "1234567890123" } })
         {
             var packet = AllianceRadio.NameData(new QuickIdentity(true, example[0]));
@@ -157,6 +161,10 @@ internal static partial class NearbySmoke
         using (var op = new CancellationTokenSource(10000))
         {
             var session = new AllianceSession(phone, op, (n, total) => { });
+            string reportedStage = null;
+            session.StageChanged = value => reportedStage = value;
+            session.Stage = "连接测试阶段";
+            Check(reportedStage == "连接测试阶段", "Alliance connection stage reporting");
             var archive = await staging.CreateFileAsync("test.zip");
             foreach (var bad in new[] { "../a.jpg", "1/a.jpg" })
             {

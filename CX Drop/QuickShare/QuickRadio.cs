@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
 using Windows.Devices.Bluetooth.GenericAttributeProfile;
+using Windows.Foundation.Metadata;
 using CX_Drop.Nearby;
 
 namespace CX_Drop.QuickShare
@@ -65,8 +66,15 @@ namespace CX_Drop.QuickShare
                     byte[] raw = section.Data.ToArray();
                     if (raw.Length < 3 || raw[0] != 0xf3 || raw[1] != 0xfe) continue;
                     var address = args.BluetoothAddress;
+                    bool? randomAddress = null;
+                    if (ApiInformation.IsPropertyPresent("Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementReceivedEventArgs", "BluetoothAddressType"))
+                    {
+                        var type = args.BluetoothAddressType;
+                        if (type == BluetoothAddressType.Random || type == BluetoothAddressType.Public)
+                            randomAddress = type == BluetoothAddressType.Random;
+                    }
                     var data = raw.Skip(2).ToArray();
-                    var peer = BleWire.Parse(data, address);
+                    var peer = ParseAdvertisement(data, address, randomAddress);
                     if (peer != null) { Found?.Invoke(peer); break; }
                     int slots = BleWire.Slots(data);
                     if (slots == 0) continue;
@@ -84,7 +92,7 @@ namespace CX_Drop.QuickShare
                         {
                             timeout.CancelAfter(7000);
                             var token = timeout.Token;
-                            using (var device = await BluetoothLEDevice.FromBluetoothAddressAsync(address).AsTask(token))
+                            using (var device = await Open(new QuickPeer { BleAddress = address, RandomAddress = randomAddress }, token))
                             {
                                 var services = await FindServices(device, token);
                                 try
@@ -98,7 +106,7 @@ namespace CX_Drop.QuickShare
                                         {
                                             var result = await slot.ReadValueAsync(BluetoothCacheMode.Uncached).AsTask(token);
                                             if (result.Status != GattCommunicationStatus.Success) continue;
-                                            peer = BleWire.Parse(result.Value.ToArray(), address);
+                                            peer = ParseAdvertisement(result.Value.ToArray(), address, randomAddress);
                                             if (peer == null) continue;
                                             if (!closed && !paused) Found?.Invoke(peer);
                                             return;
@@ -126,6 +134,34 @@ namespace CX_Drop.QuickShare
             throw new IOException("未找到对方的 Quick Share 蓝牙服务，请打开 Android 的接收页面。");
         }
 
+        internal static QuickPeer ParseAdvertisement(byte[] data, ulong address, bool? randomAddress)
+        {
+            var peer = BleWire.Parse(data, address);
+            if (peer != null) peer.RandomAddress = randomAddress;
+            return peer;
+        }
+
+        internal static BluetoothAddressType? AddressType(bool? randomAddress) => !randomAddress.HasValue ?
+            (BluetoothAddressType?)null : randomAddress.Value ? BluetoothAddressType.Random : BluetoothAddressType.Public;
+
+        private static async Task<BluetoothLEDevice> Open(QuickPeer peer, CancellationToken token)
+        {
+            var type = AddressType(peer.RandomAddress);
+            if (type.HasValue)
+            {
+                try
+                {
+                    var device = await BluetoothLEDevice.FromBluetoothAddressAsync(peer.BleAddress, type.Value).AsTask(token);
+                    if (device != null) return device;
+                }
+                catch (Exception) when (!token.IsCancellationRequested)
+                {
+                    // Older Mobile builds may ignore the address-type overload.
+                }
+            }
+            return await BluetoothLEDevice.FromBluetoothAddressAsync(peer.BleAddress).AsTask(token);
+        }
+
         internal static async Task<IFrameChannel> Connect(QuickPeer peer, CancellationToken ct)
         {
             if (peer.ClassicAddress != 0)
@@ -140,7 +176,20 @@ namespace CX_Drop.QuickShare
                 }
                 catch when (!ct.IsCancellationRequested) { /* Some phones only expose the GATT service. */ }
             }
-            var ble = await BluetoothLEDevice.FromBluetoothAddressAsync(peer.BleAddress).AsTask(ct);
+            using (var wait = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                wait.CancelAfter(TimeSpan.FromSeconds(18));
+                try { return await ConnectBle(peer, wait.Token); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    throw new IOException("连接 Quick Share 蓝牙服务超时。请让 Android 接收页面保持打开，再重新查找设备。");
+                }
+            }
+        }
+
+        private static async Task<IFrameChannel> ConnectBle(QuickPeer peer, CancellationToken ct)
+        {
+            var ble = await Open(peer, ct);
             GattDeviceService svc = null;
             GattCharacteristic tx = null, rx = null;
             WeaveChannel channel = null;

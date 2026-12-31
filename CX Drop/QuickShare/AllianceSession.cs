@@ -25,7 +25,18 @@ namespace CX_Drop.QuickShare
         private AllianceTls tls;
         private NearbyOffer list;
         internal CancellationToken Token => deadline.Token;
-        internal string Stage = "连接互传设备";
+        private string stage = "连接互传设备";
+        internal Action<string> StageChanged { get; set; }
+        internal string Stage
+        {
+            get { return stage; }
+            set
+            {
+                if (stage == value) return;
+                stage = value;
+                StageChanged?.Invoke(value);
+            }
+        }
 
         internal AllianceSession(QuickIdentity local, CancellationTokenSource deadline, Action<long, long> progress)
         {
