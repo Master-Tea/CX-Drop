@@ -97,7 +97,7 @@
 
 ## 第一次用
 
-1. 解压安装包，按《安装说明》安装「CX Drop」。Windows 10 Mobile 使用 `Dependencies\arm` 下的依赖。本版按应用清单使用包名 `MasterTea.CXDrop` 和发布者 `CN=MasterTea`。不同包名或发布者的旧安装不会原地升级，应用内文件与设置也不会自动迁移。复测时先退出旧版的附近互传。
+1. 解压安装包，按《安装说明》安装「CX Drop」。Windows 10 Mobile 使用 `Dependencies\arm` 下的依赖。本版侧载包使用包名 `MasterTea.CXDrop`、发布者 `CN=MasterTea`。如果安装后点击没有反应且包状态正常，请在解压目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Repair-CXDropRegistration.ps1`，再从当前用户会话启动应用。复测时先退出旧版的附近互传。
 2. 关闭 CX Drop 主界面的网页服务器，打开两台手机的 Wi-Fi 和蓝牙，解锁屏幕。部分系统还需要开启位置信息或授予附近设备权限。
 3. 在 WP「☰ → 快速分享」右上角确认显示「安卓/Windows/Mac」。网络默认「自动选择」。系统询问 Wi-Fi 权限时允许访问。每次查找或等待最长 3 分钟。
 

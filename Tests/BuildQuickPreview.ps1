@@ -21,3 +21,13 @@ $properties = @('-nologo','-v:minimal','-p:Configuration=Release','-p:Platform=x
     '-p:AppxAutoIncrementPackageRevision=false','-p:NuGetAudit=false')
 & $MSBuild $project @properties -restore -t:Build -p:RestoreIgnoreFailedSources=true
 if ($LASTEXITCODE) { throw 'Signed Release build failed.' }
+
+# Ship the targeted StateRepository repair helper next to the generated
+# installer. It is intentionally outside the AppX payload because it needs
+# administrator access to repair the machine registration cache.
+$repairScript = Join-Path $Root 'Tools\Repair-CXDropRegistration.ps1'
+if (!(Test-Path -LiteralPath $repairScript -PathType Leaf)) { throw 'Repair script is missing.' }
+$packageDirectory = Join-Path $src ("AppPackages\CX Drop_{0}_Test" -f $identity.Version)
+if (!(Test-Path -LiteralPath $packageDirectory -PathType Container)) { throw 'Generated package directory is missing.' }
+Copy-Item -LiteralPath $repairScript -Destination (Join-Path $packageDirectory 'Repair-CXDropRegistration.ps1') -Force
+Write-Output "Added Repair-CXDropRegistration.ps1 to $packageDirectory"

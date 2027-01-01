@@ -90,6 +90,11 @@ CX Drop 是一个面向 Windows 通用平台的文件传输客户端。它可以
 - Windows 10 Mobile：使用 `arm` 依赖。
 - Windows 电脑：使用 `x86` 或 `x64` 依赖。
 - 安装前请退出旧版 CX Drop 的附近互传页面。
+- 如果安装后显示 `Status: Ok`、`IsPartiallyStaged: False`，点击仍无反应，请在解压目录运行 `Repair-CXDropRegistration.ps1`。脚本只处理检测到的 CX Drop 孤立注册记录，并在修改前创建备份。PowerShell 执行策略阻止脚本时，可以使用：
+
+  ```powershell
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Repair-CXDropRegistration.ps1
+  ```
 
 完整的首次使用说明见 [QUICKSHARE.md](QUICKSHARE.md#第一次用)。
 
