@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.7.4.0-0078D4?style=flat-square" alt="版本 1.7.4.0" />
+  <img src="https://img.shields.io/badge/version-1.7.5.0-0078D4?style=flat-square" alt="版本 1.7.5.0" />
   <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%20UWP-5C2D91?style=flat-square" alt="Windows UWP" />
   <img src="https://img.shields.io/badge/license-GPL--3.0-2EA44F?style=flat-square" alt="GPL-3.0" />
 </p>
@@ -90,6 +90,7 @@ CX Drop 是一个面向 Windows 通用平台的文件传输客户端。它可以
 - Windows 10 Mobile：使用 `arm` 依赖。
 - Windows 电脑：使用 `x86` 或 `x64` 依赖。
 - 安装前请退出旧版 CX Drop 的附近互传页面。
+- 侧载版 `1.7.5.0` 使用独立包身份 `MasterTea.CXDrop.Sideload`，与 Microsoft Store 版和旧侧载版分开注册，但显示名称仍为 `CX Drop`。安装前建议卸载旧侧载版，避免开始菜单出现两个同名入口；应用设置不会自动迁移。
 - 如果安装后显示 `Status: Ok`、`IsPartiallyStaged: False`，点击仍无反应，请在解压目录运行 `Repair-CXDropRegistration.ps1`。脚本只处理检测到的 CX Drop 孤立注册记录，并在修改前创建备份。PowerShell 执行策略阻止脚本时，可以使用：
 
   ```powershell

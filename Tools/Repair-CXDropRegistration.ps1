@@ -33,8 +33,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$PackageName = 'MasterTea.CXDrop'
-$PackageFamilyName = 'MasterTea.CXDrop_3zmdv9shtdpac'
+$PackageName = 'MasterTea.CXDrop.Sideload'
+$PackageFamilyName = 'MasterTea.CXDrop.Sideload_3zmdv9shtdpac'
 $CacheSubKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\AppModel\StateRepository\Cache'
 $BackupRoot = Join-Path $env:ProgramData 'CXDrop\StateRepositoryBackups'
 
@@ -257,7 +257,10 @@ function Repair-PackageFamilyCacheAsSystem {
         $base = Open-StateRepositoryBaseKey
         try {
             if ($familyDataMissing) {
-                $data = $base.CreateSubKey("$CacheSubKey\PackageFamily\Data\$ExpectedFamilyKey")
+                $data = $base.CreateSubKey(
+                    "$CacheSubKey\PackageFamily\Data\$ExpectedFamilyKey",
+                    $true,
+                    [Microsoft.Win32.RegistryOptions]::Volatile)
                 try {
                     $data.SetValue('PackageFamilyName', $PackageFamilyName, [Microsoft.Win32.RegistryValueKind]::String)
                     $data.SetValue('_IndexKeys', [string[]]@("PackageFamilyName\$PackageFamilyName"), [Microsoft.Win32.RegistryValueKind]::MultiString)
@@ -267,7 +270,9 @@ function Repair-PackageFamilyCacheAsSystem {
 
             if ($familyIndexMissing) {
                 $index = $base.CreateSubKey(
-                    "$CacheSubKey\PackageFamily\Index\PackageFamilyName\$PackageFamilyName\$ExpectedFamilyKey")
+                    "$CacheSubKey\PackageFamily\Index\PackageFamilyName\$PackageFamilyName\$ExpectedFamilyKey",
+                    $true,
+                    [Microsoft.Win32.RegistryOptions]::Volatile)
                 $index.Dispose()
             }
         }
